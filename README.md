@@ -1,4 +1,4 @@
-# AI-Powered Resume Shortlisting System
+# AI Powered Resume Shortlister
 
 Production-oriented monorepo scaffold for a college final-year project that compares multiple resumes against a job description using semantic embeddings and Gemini analysis.
 
@@ -8,6 +8,7 @@ Production-oriented monorepo scaffold for a college final-year project that comp
 - `api-service/`: FastAPI service for jobs, resumes, evaluation orchestration, and persistence.
 - `ai-service/`: FastAPI service for PDF parsing, embeddings, cosine similarity, and Gemini analysis.
 - `docker-compose.yml`: Local orchestration for PostgreSQL + pgvector and all three services.
+- `docker-compose.dev.yml`: Development overrides with live reload and source mounts.
 
 The frontend talks only to the API service. The API service talks to the AI service. The AI service does not know about users or the UI.
 
@@ -41,10 +42,10 @@ resume-shortlisting/
 ## Quick Start
 
 1. Copy `.env.example` to `.env` and fill in secrets such as `GOOGLE_API_KEY`.
-2. Start the stack:
+2. Start the development stack:
 
 ```bash
-docker compose up --build
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 ```
 
 3. Open the apps:

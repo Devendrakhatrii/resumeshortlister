@@ -8,17 +8,21 @@ from app.core.config import get_settings
 
 
 class AIServiceClient:
-    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
-        self.settings = get_settings()
-        self._client = client or httpx.AsyncClient(base_url=self.settings.ai_service_url, timeout=180.0)
+    def __init__(self) -> None:
+        settings = get_settings()
+        self._client = httpx.AsyncClient(base_url=settings.ai_service_url, timeout=180.0)
 
-    async def evaluate_job(self, payload: dict[str, Any]) -> dict[str, Any]:
-        response = await self._client.post("/evaluate", json=payload)
+    async def extract_text(self, payload: dict[str, Any]) -> dict[str, Any]:
+        response = await self._client.post("/extract-text", json=payload)
         response.raise_for_status()
         return response.json()
 
-    async def generate_embedding(self, text: str) -> dict[str, Any]:
-        response = await self._client.post("/generate-embedding", json={"text": text})
+    async def evaluate(self, job_description: str, resume_text: str) -> dict[str, Any]:
+        payload = {"job_description": job_description, "resume_text": resume_text}
+        response = await self._client.post("/evaluate", json=payload)
+        if response.status_code != 200:
+            import logging
+            logging.error("AI Service %s: %s", response.status_code, response.text)
         response.raise_for_status()
         return response.json()
 

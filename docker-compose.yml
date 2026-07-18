@@ -1,27 +1,4 @@
 services:
-  postgres:
-    image: pgvector/pgvector:pg15
-    container_name: resume-shortlisting-postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-resume_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-resume_password}
-      POSTGRES_DB: ${POSTGRES_DB:-resume_shortlisting}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-resume_user} -d ${POSTGRES_DB:-resume_shortlisting}",
-        ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   api-service:
     build:
       context: ./api-service
@@ -31,18 +8,12 @@ services:
       - ./.env
     environment:
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://resume_user:resume_password@postgres:5432/resume_shortlisting}
       AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-service:8001}
-      UPLOAD_DIR: ${UPLOAD_DIR:-/app/data/resumes}
       TOP_K: ${TOP_K:-20}
       SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-0.7}
-    volumes:
-      - ./api-service/data:/app/data
     ports:
       - "${API_SERVICE_PORT:-8000}:8000"
     depends_on:
-      postgres:
-        condition: service_healthy
       ai-service:
         condition: service_started
 
@@ -56,9 +27,6 @@ services:
     environment:
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
       GEMINI_TEXT_MODEL: ${GEMINI_TEXT_MODEL:-gemini-2.5-flash}
-      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
-    volumes:
-      - ./ai-service/data:/app/data
     ports:
       - "${AI_SERVICE_PORT:-8001}:8001"
 
@@ -76,6 +44,3 @@ services:
     depends_on:
       api-service:
         condition: service_started
-
-volumes:
-  postgres_data:

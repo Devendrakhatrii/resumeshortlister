@@ -1,0 +1,56 @@
+services:
+  api-service:
+    build:
+      context: ./api-service
+    container_name: resume-shortlisting-api
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    env_file:
+      - ./.env
+    environment:
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai-service:8001}
+      TOP_K: ${TOP_K:-20}
+      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-0.7}
+    volumes:
+      - ./api-service:/app
+    ports:
+      - "${API_SERVICE_PORT:-8000}:8000"
+    depends_on:
+      ai-service:
+        condition: service_started
+
+  ai-service:
+    build:
+      context: ./ai-service
+    container_name: resume-shortlisting-ai
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+    env_file:
+      - ./.env
+    environment:
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_TEXT_MODEL: ${GEMINI_TEXT_MODEL:-gemini-2.5-flash-lite}
+    volumes:
+      - ./ai-service:/app
+    ports:
+      - "${AI_SERVICE_PORT:-8001}:8001"
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: resume-shortlisting-frontend
+    restart: unless-stopped
+    command: npm run dev
+    env_file:
+      - ./.env
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      api-service:
+        condition: service_started

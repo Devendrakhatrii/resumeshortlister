@@ -1,380 +1,366 @@
-# AI-Powered Resume Shortlisting System
+# AI-Powered Resume Matching System (Phase 1)
 
 ## Project Overview
 
-Build a production-quality AI-powered Resume Shortlisting System
-suitable for a college final-year project.
+Build a **stateless, production-quality AI-powered Resume Matching System** using a microservices architecture.
 
-The application should help recruiters compare multiple resumes against
-a Job Description using semantic search powered by Google Embeddings and
-Google Gemini.
+The application evaluates **one candidate resume** against **one Job Description** using semantic similarity and AI reasoning.
 
-The project should follow a **microservices architecture** with two
-FastAPI services and a Next.js frontend.
+Phase 1 focuses only on the core AI evaluation pipeline. Authentication, user management, databases, and multi-resume ranking are intentionally excluded and will be implemented in Phase 2.
 
-------------------------------------------------------------------------
-
-# Tech Stack
-
-## Frontend
-
--   Next.js 15 (App Router)
--   React 19
--   TypeScript
--   Tailwind CSS
--   shadcn/ui
--   TanStack Query (React Query)
--   Axios
--   React Hook Form
--   Zod
--   Recharts
--   Docker
-
-## API Service
-
--   FastAPI
--   SQLAlchemy
--   PostgreSQL
--   Alembic
--   Pydantic
--   JWT Authentication (optional)
--   Docker
-
-## AI Service
-
--   FastAPI
--   Google Gemini 2.5 Flash
--   Google Embedding API (`gemini-embedding-001`)
--   PyMuPDF (fitz)
--   NumPy
--   scikit-learn
--   Docker
-
-## Database
-
--   PostgreSQL
--   pgvector extension
-
-------------------------------------------------------------------------
+---
 
 # Architecture
 
-Create three independent services.
-
-## 1. Frontend (Next.js)
-
-Responsibilities
-
--   Authentication
--   Dashboard
--   Create Job Description
--   Upload multiple resumes
--   View evaluation status
--   Display rankings
--   Candidate comparison
--   Reports
--   Download CSV
--   Responsive UI
+```text
+                 Next.js Frontend
+                        │
+                        │ REST API
+                        ▼
+               FastAPI API Service
+                        │
+                        │ REST API
+                        ▼
+               FastAPI AI Service
+                      │
+           ┌──────────┴──────────┐
+           │                     │
+ Sentence Transformers     Gemini 2.5 Flash
+ (Local Embeddings)        (AI Reasoning API)
+```
 
 The frontend communicates **only** with the API Service.
 
-It must never communicate directly with the AI Service.
+The API Service communicates **only** with the AI Service.
 
-## 2. API Service (FastAPI)
+The AI Service performs all AI-related processing.
+
+---
+
+# Technology Stack
+
+## Frontend
+
+- Next.js 15 (App Router)
+- React 19
+- TypeScript
+- Tailwind CSS
+- shadcn/ui
+- Axios
+- Recharts
+- Docker
+
+## API Service
+
+- FastAPI
+- Pydantic
+- httpx
+- Docker
+
+## AI Service
+
+- FastAPI
+- Sentence Transformers (`BAAI/bge-small-en-v1.5`)
+- Google Gemini 2.5 Flash
+- PyMuPDF
+- NumPy
+- Docker
+
+---
+
+# Development Environment
+
+Maintain two Docker Compose configurations.
+
+## Development
+
+`docker-compose.dev.yml`
+
+Requirements:
+
+- Bind mount source code into containers
+- Hot reload enabled
+- No image rebuild required for source code changes
+- Environment variable changes should only require container restart
+- FastAPI uses Uvicorn with `--reload`
+- Next.js uses `next dev`
+
+## Production
+
+`docker-compose.yml`
+
+Requirements:
+
+- Optimized production images
+- No bind mounts
+- Production-ready configuration
+
+---
+
+# Service Responsibilities
+
+## Frontend
 
 Responsibilities
 
--   Authentication (optional JWT)
--   CRUD for Job Descriptions
--   Upload Resume PDFs
--   Store metadata
--   Communicate with AI Service
--   Store evaluation results
--   Return ranked candidates
--   Logging
--   Swagger
--   Exception handling
+- Enter Job Description as text
+- Upload Job Description as PDF
+- Toggle between Text and PDF input
+- Upload Resume PDF
+- Submit evaluation request
+- Display evaluation results
+- Display similarity score
+- Display Gemini analysis
+- Handle loading and error states
 
-The API Service must never call Gemini directly.
+The frontend must **never** communicate directly with the AI Service.
 
-## 3. AI Service (FastAPI)
+---
+
+## API Service
 
 Responsibilities
 
--   PDF parsing
--   Resume text extraction
--   Job Description parsing
--   Google Embedding generation
--   Cosine similarity calculation
--   Resume ranking
--   Gemini analysis
--   JSON response generation
+- Validate requests
+- Accept multipart form data
+- Forward requests to the AI Service
+- Return structured responses
+- Handle API errors
 
-The AI Service should not know anything about users or the frontend.
+The API Service should remain thin and contain no AI logic.
 
-------------------------------------------------------------------------
+---
 
-# Overall Workflow
+## AI Service
 
-1.  Recruiter logs in.
-2.  Create a Job Description.
-3.  Upload multiple Resume PDFs.
-4.  Frontend sends request to API Service.
-5.  API Service stores metadata.
-6.  API Service calls AI Service.
-7.  AI Service extracts PDF text.
-8.  Generate embeddings using `gemini-embedding-001`.
-9.  Generate Job Description embedding.
-10. Compute cosine similarity.
-11. Rank resumes.
-12. Select Top K candidates.
-13. Only shortlisted resumes are sent to Gemini.
-14. Gemini performs semantic reasoning.
-15. AI Service returns structured JSON.
-16. API Service stores evaluation.
-17. Frontend displays ranked candidates.
+Responsibilities
 
-------------------------------------------------------------------------
+- Extract text from PDFs
+- Generate embeddings
+- Compute cosine similarity
+- Call Gemini for semantic reasoning
+- Return structured evaluation
 
-# Why Embeddings First
+The AI Service should remain completely independent of the frontend.
 
-Do **NOT** send every resume to Gemini.
+---
 
-1.  Generate embeddings.
-2.  Compute cosine similarity.
-3.  Select Top K resumes.
-4.  Send only Top K to Gemini.
+# Workflow
 
-Benefits:
+1. Recruiter chooses the Job Description input type.
 
--   Faster
--   Lower API cost
--   Semantic retrieval
--   Industry best practice
--   Retrieval-Augmented Generation (RAG)
+   - Plain Text
+   - PDF Upload
 
-------------------------------------------------------------------------
+2. If a PDF is uploaded, the AI Service extracts the text.
 
-# Google Embeddings
+3. Recruiter uploads one Resume PDF.
 
-Model:
+4. Frontend sends the evaluation request to the API Service.
 
-`gemini-embedding-001`
+5. API Service forwards the request to the AI Service.
 
-Generate embeddings for:
+6. AI Service performs:
 
--   Job Description
--   Every Resume
+   - PDF text extraction using PyMuPDF
+   - Embedding generation using Sentence Transformers
+   - Cosine similarity calculation
+   - Gemini reasoning
 
-Do **NOT** use OpenAI embeddings.
+7. AI Service returns a structured evaluation report.
 
-------------------------------------------------------------------------
+8. API Service returns the response to the Frontend.
 
-# Gemini
+9. Frontend displays the results.
 
-Model:
+---
 
-**Gemini 2.5 Flash**
+# AI Pipeline
 
-Gemini should **NOT** calculate similarity.
+## Step 1 — Text Extraction
 
-Instead, explain:
+Extract text from:
 
--   Matching skills
--   Missing skills
--   Strengths
--   Weaknesses
--   Transferable skills
--   Hiring risks
--   Recommendation
+- Resume PDF
+- Job Description PDF (if selected)
 
-------------------------------------------------------------------------
+If the Job Description is entered as text, extraction is skipped.
 
-# Database
+---
 
-Enable **pgvector**.
+## Step 2 — Semantic Embeddings
 
-## jobs
+Generate embeddings using:
 
--   id
--   title
--   description
--   parsed_text
--   embedding
--   created_at
+```
+BAAI/bge-small-en-v1.5
+```
 
-## resumes
+Embeddings are generated for:
 
--   id
--   candidate_name
--   email
--   phone
--   pdf_path
--   parsed_text
--   embedding
--   uploaded_at
+- Job Description
+- Resume
 
-## evaluations
+---
 
--   id
--   job_id
--   resume_id
--   cosine_similarity
--   gemini_score
--   overall_score
--   recommendation
--   matching_skills
--   missing_skills
--   strengths
--   weaknesses
--   experience_score
--   education_score
--   skills_score
--   summary
--   created_at
+## Step 3 — Similarity Calculation
 
-------------------------------------------------------------------------
+Calculate cosine similarity between both embeddings using NumPy.
 
-# Candidate Ranking
+The similarity score represents semantic relevance between the resume and the job description.
 
--   Rank resumes using cosine similarity.
--   Select Top K (default: 20).
--   Gemini evaluates Top K.
--   Final Score:
-    -   40% Cosine Similarity
-    -   60% Gemini Score
+---
 
-Sort by:
+## Step 4 — Gemini Reasoning
 
-1.  Overall Score
-2.  Gemini Score
-3.  Cosine Similarity
+Gemini **does not calculate similarity**.
 
-------------------------------------------------------------------------
+Instead, Gemini analyzes the extracted texts and generates structured reasoning.
 
-# Frontend Pages
+The evaluation should include:
 
--   Login (optional)
--   Dashboard
--   Jobs
--   Job Details
--   Resume Upload
--   Candidate Ranking
--   Candidate Details
--   Candidate Comparison
+- Overall Recommendation
+- Matching Skills
+- Missing Skills
+- Strengths
+- Weaknesses
+- Relevant Experience
+- Education Assessment
+- Key Observations
+- Improvement Suggestions
+- Summary
 
-Dashboard includes:
+---
 
--   Total Jobs
--   Total Candidates
--   Shortlisted Candidates
--   Average Match Score
--   Score Distribution Chart
--   Recommendation Distribution Chart
--   Skills Distribution Chart
+# API Endpoints
 
-------------------------------------------------------------------------
+## API Service
 
-# API Service Endpoints
+### POST `/evaluate`
 
-## Jobs
+Evaluates one Resume against one Job Description.
 
--   POST /jobs
--   GET /jobs
--   GET /jobs/{id}
--   PUT /jobs/{id}
--   DELETE /jobs/{id}
+Input:
 
-## Resume
+- Resume PDF
+- Job Description Text **or**
+- Job Description PDF
 
--   POST /jobs/{id}/upload-resumes
--   GET /resume/{id}
--   DELETE /resume/{id}
+Response:
 
-## Evaluation
+```json
+{
+  "similarity_score": 0.89,
+  "recommendation": "Strong Match",
+  "matching_skills": [],
+  "missing_skills": [],
+  "strengths": [],
+  "weaknesses": [],
+  "experience_assessment": "",
+  "education_assessment": "",
+  "summary": ""
+}
+```
 
--   POST /jobs/{id}/evaluate
--   GET /jobs/{id}/results
+---
 
-------------------------------------------------------------------------
+## AI Service
 
-# AI Service Endpoints
+### POST `/evaluate`
 
--   POST /extract-text
--   POST /generate-embedding
--   POST /similarity
--   POST /evaluate
--   GET /health
+Internal endpoint used by the API Service.
 
-------------------------------------------------------------------------
+Responsibilities:
 
-# Folder Structure
+- Extract PDF text
+- Generate embeddings
+- Compute similarity
+- Call Gemini
+- Return structured JSON
 
-``` text
-resume-shortlisting/
+---
+
+### GET `/health`
+
+Health check endpoint.
+
+---
+
+# Project Structure
+
+```text
+resume-matching/
 ├── frontend/
 ├── api-service/
 ├── ai-service/
 ├── docker-compose.yml
+├── docker-compose.dev.yml
 ├── README.md
 └── .env.example
 ```
 
-------------------------------------------------------------------------
+---
 
 # Features
 
--   Multiple Resume PDF Upload
--   Google Embeddings
--   pgvector Support
--   Cosine Similarity Search
--   Gemini Semantic Analysis
--   Candidate Ranking
--   Resume Parsing
--   Resume Comparison
--   Candidate Search
--   CSV Export
--   Analytics Dashboard
--   Responsive Next.js UI
--   Docker Compose
--   Swagger Documentation
--   Logging
--   Async FastAPI
--   SQLAlchemy
--   Alembic
--   Environment Variables
--   Clean Architecture
--   SOLID Principles
+- Job Description as Text
+- Job Description as PDF
+- Toggle between Text and PDF input
+- Single Resume PDF Upload
+- PDF Text Extraction
+- Sentence Transformer Embeddings
+- Cosine Similarity
+- Gemini 2.5 Flash Reasoning
+- Structured JSON Output
+- Responsive Next.js UI
+- Async FastAPI
+- Docker Development Environment
+- Production Docker Deployment
+- Environment Variables
+- Clean Architecture
+- SOLID Principles
+- Graceful Error Handling
 
-------------------------------------------------------------------------
+---
 
-# Bonus Features
+# Out of Scope (Phase 2)
 
--   Duplicate Resume Detection
--   Semantic Resume Search
--   Configurable Similarity Threshold
--   Batch Evaluation
--   Re-evaluation when Job Description changes
--   Background Processing (Celery or FastAPI BackgroundTasks)
--   Unit Tests
--   Integration Tests
+The following features are intentionally excluded from Phase 1:
 
-------------------------------------------------------------------------
+- Authentication
+- User accounts
+- Database
+- SQLAlchemy
+- Alembic
+- PostgreSQL
+- pgvector
+- Resume history
+- Multiple resume uploads
+- Resume ranking
+- Candidate comparison
+- Analytics dashboard
+- Saved evaluations
+- Background jobs
+- Batch processing
+- Resume search
+- CSV export
+
+---
 
 # Code Quality Requirements
 
--   Python 3.12+
--   TypeScript
--   Next.js App Router
--   PEP 8 Compliance
--   Type Hints
--   Dependency Injection
--   Clean Architecture
--   SOLID Principles
--   Modular Services
--   Comprehensive Logging
--   Graceful Error Handling
--   File Validation
--   Environment Variables
--   Dockerized Services
--   Production-ready documentation
+- Python 3.12+
+- TypeScript
+- Next.js App Router
+- PEP 8 Compliance
+- Type Hints
+- Dependency Injection
+- Clean Architecture
+- SOLID Principles
+- Modular Services
+- Comprehensive Logging
+- Graceful Error Handling
+- File Validation
+- Environment Variables
+- Dockerized Services
+- Production-ready Documentation
