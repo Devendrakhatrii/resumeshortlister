@@ -1,0 +1,440 @@
+"use client";
+
+import {
+  ArrowRight,
+  ChevronLeft,
+  FileText,
+  History,
+  RefreshCw,
+  Trash2,
+  Users,
+} from "lucide-react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { AppShell } from "@/components/AppShell";
+import { Dropzone } from "@/components/Dropzone";
+import {
+  Alert,
+  Button,
+  EmptyState,
+  Panel,
+  Spinner,
+  Stat,
+  StatusPill,
+} from "@/components/ui";
+import { api } from "@/lib/api";
+import { formatDateTime, recommendationTone, scoreTone } from "@/lib/format";
+import type { CandidateListItem, JobDetail, UploadRejection } from "@/lib/types";
+
+export default function JobDetailPage() {
+  const params = useParams<{ id: string }>();
+  const jobId = Number(params.id);
+  const router = useRouter();
+
+  const [job, setJob] = useState<JobDetail | null>(null);
+  const [candidates, setCandidates] = useState<CandidateListItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const [files, setFiles] = useState<File[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [rejections, setRejections] = useState<UploadRejection[]>([]);
+
+  const [threshold, setThreshold] = useState(70);
+  const thresholdTouched = useRef(false);
+  const [savingThreshold, setSavingThreshold] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const [detail, list] = await Promise.all([
+      api.getJob(jobId),
+      api.listCandidates(jobId, { sort: "score" }),
+    ]);
+    setJob(detail);
+    setCandidates(list);
+    if (!thresholdTouched.current) setThreshold(detail.shortlist_threshold);
+    return detail;
+  }, [jobId]);
+
+  useEffect(() => {
+    refresh()
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not load this job"))
+      .finally(() => setLoaded(true));
+  }, [refresh]);
+
+  // Poll only while the pipeline is still working, then stop.
+  useEffect(() => {
+    if (!job) return;
+    const working = job.counts.pending + job.counts.processing;
+    if (working === 0) return;
+    const timer = setInterval(() => {
+      refresh().catch(() => undefined);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [job, refresh]);
+
+  const upload = async () => {
+    if (files.length === 0) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const result = await api.uploadResumes(jobId, files);
+      setRejections(result.rejected);
+      setFiles([]);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const saveThreshold = async () => {
+    setSavingThreshold(true);
+    try {
+      await api.updateJob(jobId, { shortlist_threshold: threshold });
+      thresholdTouched.current = false;
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the threshold");
+    } finally {
+      setSavingThreshold(false);
+    }
+  };
+
+  const removeCandidate = async (id: number) => {
+    if (!confirm("Remove this candidate and their stored resume?")) return;
+    await api.deleteCandidate(id);
+    await refresh();
+  };
+
+  const reanalyse = async (id: number) => {
+    await api.reevaluate(id);
+    await refresh();
+  };
+
+  // Filtered client-side against already-loaded scores, so dragging the slider
+  // is instant rather than a request per step.
+  const passing = candidates.filter(
+    (candidate) => candidate.overall_score !== null && candidate.overall_score >= threshold,
+  );
+  const dirty = job !== null && threshold !== job.shortlist_threshold;
+
+  if (!loaded) {
+    return (
+      <AppShell>
+        <Spinner />
+      </AppShell>
+    );
+  }
+
+  if (!job) {
+    return (
+      <AppShell>
+        <Alert>{error ?? "Job not found"}</Alert>
+      </AppShell>
+    );
+  }
+
+  const working = job.counts.pending + job.counts.processing;
+
+  return (
+    <AppShell>
+      <div className="space-y-6">
+        <div>
+          <Link
+            href="/jobs"
+            className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            All jobs
+          </Link>
+
+          <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-white">{job.title}</h1>
+              <p className="mt-1 text-sm text-slate-400">
+                {[job.department, job.location, job.employment_type].filter(Boolean).join(" · ") ||
+                  "No additional details"}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Link href={`/jobs/${jobId}/history`}>
+                <Button variant="secondary">
+                  <History className="h-4 w-4" />
+                  History
+                </Button>
+              </Link>
+              <Link href={`/jobs/${jobId}/shortlist`}>
+                <Button>
+                  Build shortlist
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        {error && <Alert>{error}</Alert>}
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Stat label="Candidates" value={job.counts.total} />
+          <Stat
+            label="Analysed"
+            value={job.counts.completed}
+            sublabel={working > 0 ? `${working} in progress` : "All done"}
+          />
+          <Stat
+            label={`At or above ${threshold}%`}
+            value={passing.length}
+            tone="text-accent-500"
+            sublabel="Qualified candidates"
+          />
+          <Stat
+            label="Failed"
+            value={job.counts.failed}
+            tone={job.counts.failed > 0 ? "text-rose-400" : undefined}
+            sublabel={job.counts.failed > 0 ? "See reasons in the table" : "None"}
+          />
+        </div>
+
+        <Panel className="space-y-4 p-6">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-white">Add resumes</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Upload as many PDFs as you like. Each is queued, parsed and scored against this job.
+            </p>
+          </div>
+
+          <Dropzone
+            label="Upload resume PDFs"
+            hint="Drag and drop multiple PDFs here, or click to browse"
+            multiple
+            files={files}
+            onChange={setFiles}
+          />
+
+          {rejections.length > 0 && (
+            <Alert tone="warning">
+              <div className="font-medium">
+                {rejections.length} file{rejections.length > 1 ? "s were" : " was"} not accepted
+              </div>
+              <ul className="mt-1 space-y-0.5 text-xs">
+                {rejections.map((rejection) => (
+                  <li key={rejection.filename}>
+                    <span className="font-medium">{rejection.filename}</span> — {rejection.reason}
+                  </li>
+                ))}
+              </ul>
+            </Alert>
+          )}
+
+          {files.length > 0 && (
+            <Button onClick={upload} loading={uploading}>
+              Upload and analyse {files.length} resume{files.length > 1 ? "s" : ""}
+            </Button>
+          )}
+        </Panel>
+
+        <Panel className="space-y-3 p-6">
+          <div className="flex items-baseline justify-between">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-white">
+                Selection threshold
+              </h2>
+              <p className="mt-1 text-sm text-slate-400">
+                {passing.length} of {job.counts.completed} analysed candidate
+                {job.counts.completed === 1 ? "" : "s"} qualify at this score.
+              </p>
+            </div>
+            <span className={`font-display text-3xl font-bold ${scoreTone(threshold)}`}>
+              {threshold}%
+            </span>
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={threshold}
+            onChange={(event) => {
+              thresholdTouched.current = true;
+              setThreshold(Number(event.target.value));
+            }}
+            className="w-full accent-accent-500"
+          />
+
+          {dirty && (
+            <div className="flex items-center gap-3">
+              <Button onClick={saveThreshold} loading={savingThreshold}>
+                Save as the job default
+              </Button>
+              <button
+                onClick={() => {
+                  thresholdTouched.current = false;
+                  setThreshold(job.shortlist_threshold);
+                }}
+                className="text-sm text-slate-400 hover:text-white"
+              >
+                Reset to {job.shortlist_threshold.toFixed(0)}%
+              </button>
+            </div>
+          )}
+        </Panel>
+
+        <Panel>
+          <div className="flex items-center justify-between border-b border-white/5 px-6 py-4">
+            <h2 className="font-display text-lg font-semibold text-white">Candidates</h2>
+            {working > 0 && (
+              <span className="flex items-center gap-2 text-xs text-accent-100">
+                <RefreshCw className="h-3 w-3 animate-spin" />
+                Analysing {working}…
+              </span>
+            )}
+          </div>
+
+          {candidates.length === 0 ? (
+            <EmptyState
+              icon={<Users className="h-10 w-10" />}
+              title="No candidates yet"
+              description="Upload resume PDFs above. They are queued immediately and scored in the background."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[860px] text-sm">
+                <thead>
+                  <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
+                    <th className="px-6 py-3 font-medium">#</th>
+                    <th className="px-3 py-3 font-medium">Candidate</th>
+                    <th className="px-3 py-3 font-medium">Current role</th>
+                    <th className="px-3 py-3 font-medium">Score</th>
+                    <th className="px-3 py-3 font-medium">Recommendation</th>
+                    <th className="px-3 py-3 font-medium">Status</th>
+                    <th className="px-6 py-3 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {candidates.map((candidate, index) => {
+                    const qualifies =
+                      candidate.overall_score !== null && candidate.overall_score >= threshold;
+                    return (
+                      <tr
+                        key={candidate.id}
+                        className={`transition-colors hover:bg-white/[0.03] ${
+                          qualifies ? "bg-accent-500/[0.04]" : ""
+                        }`}
+                      >
+                        <td className="px-6 py-3 text-slate-500">{index + 1}</td>
+
+                        <td className="px-3 py-3">
+                          <Link
+                            href={`/candidates/${candidate.id}`}
+                            className="font-medium text-white hover:text-accent-500"
+                          >
+                            {candidate.full_name ?? candidate.original_filename}
+                          </Link>
+                          <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                            {candidate.email ? (
+                              <span className="truncate">{candidate.email}</span>
+                            ) : (
+                              candidate.status === "completed" && (
+                                <span className="text-sand-500">No email found</span>
+                              )
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-3 py-3 text-slate-300">
+                          {candidate.current_title ?? "—"}
+                          {candidate.current_company && (
+                            <div className="text-xs text-slate-500">
+                              {candidate.current_company}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-3 py-3">
+                          {candidate.overall_score === null ? (
+                            <span className="text-slate-600">—</span>
+                          ) : (
+                            <span
+                              className={`font-display text-lg font-bold ${scoreTone(
+                                candidate.overall_score,
+                              )}`}
+                            >
+                              {candidate.overall_score.toFixed(1)}%
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-3 py-3">
+                          {candidate.recommendation ? (
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-xs font-medium ${recommendationTone(
+                                candidate.recommendation,
+                              )}`}
+                            >
+                              {candidate.recommendation}
+                            </span>
+                          ) : (
+                            <span className="text-slate-600">—</span>
+                          )}
+                        </td>
+
+                        <td className="px-3 py-3">
+                          <StatusPill status={candidate.status} />
+                          {candidate.failure_reason && (
+                            <div
+                              className="mt-1 max-w-[240px] text-xs text-rose-300"
+                              title={candidate.failure_reason}
+                            >
+                              {candidate.failure_reason}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-6 py-3">
+                          <div className="flex items-center justify-end gap-1">
+                            <Link href={`/candidates/${candidate.id}`}>
+                              <button
+                                className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"
+                                title="View resume and analysis"
+                              >
+                                <FileText className="h-4 w-4" />
+                              </button>
+                            </Link>
+                            <button
+                              onClick={() => reanalyse(candidate.id)}
+                              disabled={candidate.status === "processing"}
+                              className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30"
+                              title="Re-analyse"
+                            >
+                              <RefreshCw className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => removeCandidate(candidate.id)}
+                              className="rounded-lg p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"
+                              title="Remove"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+
+        <p className="text-xs text-slate-600">
+          Last refreshed {formatDateTime(new Date().toISOString())}
+        </p>
+      </div>
+    </AppShell>
+  );
+}

@@ -14,3 +14,6 @@ __pycache__/
 api-service/data/
 ai-service/data/
 postgres-data/
+
+# TypeScript incremental build cache
+*.tsbuildinfo

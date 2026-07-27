@@ -1,155 +1,109 @@
 from __future__ import annotations
 
-import base64
-import json
+import asyncio
+import logging
 
-import fitz
-import numpy as np
-from google import genai
-from google.genai import types
-from sentence_transformers import SentenceTransformer
+from app.pipeline import fusion, llm, parser, quality, scoring, segmenter, skills
 
-from app.core.config import get_settings
+logger = logging.getLogger(__name__)
 
 
-class PDFParser:
-    def extract_text_from_path(self, pdf_path: str) -> tuple[str, int]:
-        document = fitz.open(pdf_path)
-        text = "\n".join(page.get_text("text") for page in document).strip()
-        return text, len(document)
+class GateRejection(Exception):
+    """The document is not usable. Carries a reason the recruiter can act on."""
 
-    def extract_text_from_bytes(self, pdf_bytes: bytes) -> tuple[str, int]:
-        document = fitz.open(stream=pdf_bytes, filetype="pdf")
-        text = "\n".join(page.get_text("text") for page in document).strip()
-        return text, len(document)
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
-class EmbeddingService:
-    def __init__(self) -> None:
-        # Downloads once and caches locally
-        self.model = SentenceTransformer("BAAI/bge-small-en-v1.5")
-
-    def generate(self, text: str) -> list[float]:
-        return self.model.encode(text, normalize_embeddings=True).tolist()
+def _score_sync(job_description: str, resume_text: str) -> dict[str, object]:
+    chunks = segmenter.segment(resume_text)
+    semantic = scoring.score_chunks(job_description, chunks)
+    skill_report = skills.compare(job_description, resume_text)
+    return {"semantic": semantic, "skills": skill_report, "chunk_count": len(chunks)}
 
 
-def cosine_similarity(a: list[float], b: list[float]) -> float:
-    va = np.asarray(a, dtype=np.float32)
-    vb = np.asarray(b, dtype=np.float32)
-    denom = np.linalg.norm(va) * np.linalg.norm(vb)
-    if denom == 0:
-        return 0.0
-    return float(np.dot(va, vb) / denom)
+async def evaluate(job_description: str, resume_text: str) -> dict[str, object]:
+    """Local scoring is CPU-bound and Gemini is network-bound, so they run
+    concurrently — roughly halving wall-clock per resume."""
+    local_task = asyncio.to_thread(_score_sync, job_description, resume_text)
+    llm_task = asyncio.to_thread(llm.analyze, job_description, resume_text)
+    local, analysis = await asyncio.gather(local_task, llm_task)
 
+    semantic: scoring.SemanticResult = local["semantic"]  # type: ignore[assignment]
+    skill_report: skills.SkillReport = local["skills"]  # type: ignore[assignment]
 
-class GeminiService:
-    def __init__(self) -> None:
-        self.settings = get_settings()
-        self.client = genai.Client(api_key=self.settings.google_api_key)
+    gemini_score = float(analysis.gemini_score) if analysis else None
+    overall = fusion.fuse(semantic.score, skill_report.score, gemini_score)
 
-    def analyze(self, job_description: str, resume_text: str) -> dict[str, object]:
-        prompt = f"""
-You are an expert recruiter evaluating a candidate resume against a job description.
-
-Job Description:
-{job_description}
-
-Resume:
-{resume_text}
-
-Return a JSON object with the following keys:
-- gemini_score (int 0-100): overall match score
-- recommendation (string): one of "Strong Hire", "Hire", "Review", "No Hire"
-- matching_skills (list of strings): skills present in both resume and job description
-- missing_skills (list of strings): required skills not found in resume
-- strengths (list of strings): candidate's key strengths for this role
-- weaknesses (list of strings): candidate's notable weaknesses for this role
-- experience_score (int 0-100): how well experience matches
-- education_score (int 0-100): how well education matches
-- skills_score (int 0-100): how well skills match
-- summary (string): brief 2-3 sentence overall assessment
-""".strip()
-
-        response = self.client.models.generate_content(
-            model=self.settings.gemini_text_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.2,
-            ),
+    if analysis:
+        recommendation = analysis.recommendation
+        matching = analysis.matching_skills
+        missing = analysis.missing_skills
+        strengths = analysis.strengths
+        weaknesses = analysis.weaknesses
+        experience_score = float(analysis.experience_score)
+        education_score = float(analysis.education_score)
+        skills_score = float(analysis.skills_score)
+        summary = analysis.summary
+    else:
+        # Degrade to the deterministic signals and say so, rather than presenting
+        # a partial result as if the full analysis had run.
+        recommendation = fusion.recommend(overall)
+        matching = skill_report.matched
+        missing = skill_report.missing
+        strengths = []
+        weaknesses = []
+        experience_score = semantic.section_scores.get("experience", semantic.score)
+        education_score = semantic.section_scores.get("education", semantic.score)
+        skills_score = skill_report.score
+        summary = (
+            "AI narrative analysis was unavailable for this candidate. The score "
+            "reflects semantic match and required-skill coverage only."
         )
 
-        text = response.text or "{}"
-        try:
-            analysis = json.loads(text)
-        except json.JSONDecodeError:
-            analysis = {
-                "gemini_score": 50.0,
-                "recommendation": "Review",
-                "matching_skills": [],
-                "missing_skills": [],
-                "strengths": [],
-                "weaknesses": [],
-                "experience_score": 50.0,
-                "education_score": 50.0,
-                "skills_score": 50.0,
-                "summary": text,
-            }
-
-        # Normalize recommendation string
-        raw = str(analysis.get("recommendation", "Review")).strip().lower().replace("-", " ").replace("_", " ")
-        analysis["recommendation"] = {
-            "strong hire": "Strong Hire",
-            "hire": "Hire",
-            "review": "Review",
-            "no hire": "No Hire",
-        }.get(raw, "Review")
-
-        # Ensure all keys exist
-        for key in ("matching_skills", "missing_skills", "strengths", "weaknesses"):
-            analysis.setdefault(key, [])
-        for key in ("experience_score", "education_score", "skills_score"):
-            analysis.setdefault(key, 50.0)
-        analysis.setdefault("summary", "")
-
-        return analysis
+    return {
+        "semantic_score": semantic.score,
+        "skill_score": skill_report.score,
+        "gemini_score": gemini_score if gemini_score is not None else 0.0,
+        "overall_score": overall,
+        "recommendation": recommendation,
+        "matching_skills": matching,
+        "missing_skills": missing,
+        "strengths": strengths,
+        "weaknesses": weaknesses,
+        "experience_score": experience_score,
+        "education_score": education_score,
+        "skills_score": skills_score,
+        "section_scores": semantic.section_scores,
+        "required_skills": skill_report.required,
+        "skills_matched": skill_report.matched,
+        "skills_missing": skill_report.missing,
+        "summary": summary,
+        "model_version": fusion.MODEL_VERSION,
+        "llm_available": analysis is not None,
+    }
 
 
-class EvaluationService:
-    def __init__(self) -> None:
-        self.pdf_parser = PDFParser()
-        self.embedding_service = EmbeddingService()
-        self.gemini_service = GeminiService()
+async def process_resume(pdf_base64: str, job_description: str) -> dict[str, object]:
+    """Parse, gate, profile and score in a single call.
 
-    def extract_text(self, payload: dict[str, object]) -> tuple[str, int]:
-        pdf_path = payload.get("pdf_path")
-        pdf_base64 = payload.get("pdf_base64")
-        if isinstance(pdf_path, str) and pdf_path:
-            return self.pdf_parser.extract_text_from_path(pdf_path)
-        if isinstance(pdf_base64, str) and pdf_base64:
-            return self.pdf_parser.extract_text_from_bytes(base64.b64decode(pdf_base64))
-        return "", 0
+    One round trip instead of three, and — more importantly — the gate sits between
+    parsing and scoring, so nothing unusable ever reaches a model.
+    """
+    text, page_count = parser.extract_from_base64(pdf_base64)
 
-    def evaluate(self, job_description: str, resume_text: str) -> dict[str, object]:
-        job_embedding = self.embedding_service.generate(job_description)
-        resume_embedding = self.embedding_service.generate(resume_text)
-        similarity = cosine_similarity(job_embedding, resume_embedding)
+    gate = quality.check(text, page_count)
+    if not gate.ok:
+        raise GateRejection(gate.reason or "The document could not be evaluated.")
 
-        analysis = self.gemini_service.analyze(job_description, resume_text)
-        gemini_score = float(analysis.get("gemini_score", 50.0))
-        overall_score = round((0.4 * similarity * 100.0) + (0.6 * gemini_score), 2)
+    profile_task = asyncio.to_thread(llm.extract_profile, text)
+    evaluation_task = evaluate(job_description, text)
+    profile, evaluation = await asyncio.gather(profile_task, evaluation_task)
 
-        return {
-            "cosine_similarity": round(similarity, 6),
-            "gemini_score": gemini_score,
-            "overall_score": overall_score,
-            "recommendation": analysis.get("recommendation", "Review"),
-            "matching_skills": analysis.get("matching_skills", []),
-            "missing_skills": analysis.get("missing_skills", []),
-            "strengths": analysis.get("strengths", []),
-            "weaknesses": analysis.get("weaknesses", []),
-            "experience_score": float(analysis.get("experience_score", 0.0)),
-            "education_score": float(analysis.get("education_score", 0.0)),
-            "skills_score": float(analysis.get("skills_score", 0.0)),
-            "summary": str(analysis.get("summary", "")),
-        }
+    return {
+        "page_count": page_count,
+        "word_count": gate.word_count,
+        "profile": profile.model_dump(),
+        "evaluation": evaluation,
+    }

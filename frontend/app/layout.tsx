@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Manrope, Space_Grotesk } from "next/font/google";
 import type { PropsWithChildren } from "react";
 
+import { AuthProvider } from "@/lib/auth";
 import "./globals.css";
 
 const displayFont = Space_Grotesk({
@@ -11,16 +12,16 @@ const displayFont = Space_Grotesk({
 const bodyFont = Manrope({ subsets: ["latin"], variable: "--font-body" });
 
 export const metadata: Metadata = {
-  title: "AI Powered Resume Shortlister",
+  title: "AI Resume Shortlister",
   description:
-    "Paste a job description or upload a JD PDF and compare resume PDFs with cosine similarity and Gemini analysis.",
+    "Create a job, bulk-upload resumes, rank candidates against the role and notify your shortlist.",
 };
 
 export default function RootLayout({ children }: PropsWithChildren) {
   return (
     <html lang="en" className={`${displayFont.variable} ${bodyFont.variable}`}>
       <body>
-        {children}
+        <AuthProvider>{children}</AuthProvider>
       </body>
     </html>
   );
