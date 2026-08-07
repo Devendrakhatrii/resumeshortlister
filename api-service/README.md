@@ -106,7 +106,8 @@ duplicate.
 **`Evaluation`** — **append-only.** A re-run inserts a new row and never updates an old one,
 so "current score" always means "most recent row". `model_version` records which scoring
 configuration produced it; without that, history becomes uninterpretable the first time the
-weights change.
+weights change. `llm_available` (bool, default `True`) records whether Gemini actually ran
+for this row, so a local-signals-only score is distinguishable from a full one.
 
 **`Shortlist` / `ShortlistEntry`** — `score_at_selection` is **copied in, not joined**. A
 shortlist must keep showing what the recruiter saw when they decided, even after a
@@ -143,6 +144,11 @@ sent to `ai-service` `/extract-text` first. `_detail()` assembles the response w
 pipeline counts and the above-threshold count. Deleting a job removes its stored resumes
 from disk as well as the rows.
 
+**`POST /jobs/{id}/retag`** — re-buckets every completed candidate's `recommendation`
+against the job's *current* `shortlist_threshold` via `recommendation_for()`, without calling
+`ai-service` again. Use this after moving the threshold; use re-evaluate (below) only when
+the scores themselves need to change.
+
 ### `routes/candidates.py`
 The busiest file.
 
@@ -163,14 +169,24 @@ unfinished.
 2. `GET /candidates/{id}/file?token=…` — validates purpose, candidate id **and** ownership,
    then streams the PDF with `Content-Disposition: inline`.
 
-**`POST /candidates/{id}/reevaluate`** — re-queues. Because evaluations are append-only, the
-previous score survives as history.
+**`POST /candidates/{id}/reevaluate`** — re-queues one candidate. Because evaluations are
+append-only, the previous score survives as history.
+
+**`POST /jobs/{job_id}/candidates/reevaluate`** — the bulk version, re-queuing every
+candidate in the job.
 
 ### `routes/shortlists.py`
-`preview` is read-only, so the recruiter can move the dials freely. `create` snapshots the
-selection. `notify` renders per recipient, persists the body, then enqueues one job per
-recipient — a single bad address cannot fail the batch. Already-sent entries are skipped,
-so re-notifying is safe.
+`preview` is read-only, so the recruiter can move the dials freely. Both `preview` and
+`create` call `select_candidates(..., require_email=True)`, which drops candidates with no
+extracted email **before** the threshold/top-N cut rather than flagging them after — there
+is no address to notify, so they should not consume a shortlist slot or count as "left
+behind". The count surfaces as `excluded_by_missing_email`.
+
+`create` snapshots the selection. `notify` renders per recipient, persists the body, then
+enqueues one job per recipient via the shared `_queue_for_entry()` helper — a single bad
+address cannot fail the batch. Already-sent entries are skipped, so re-notifying is safe.
+**`POST /shortlists/{id}/entries/{entry_id}/notify`** re-sends (or retries) a single entry
+without touching the rest of the batch.
 
 `GET /notification-defaults` returns the starter template. It is declared **before**
 `/shortlists/{id}` because FastAPI matches in declaration order and `defaults` would
@@ -198,9 +214,16 @@ which is the important part:
 The shortlisting rule, isolated from HTTP so it is testable on its own.
 
 `scored_candidates()` joins each completed candidate to its **newest** evaluation.
-`select_candidates()` applies the threshold first, then top-N to the ranked survivors —
-that ordering is what makes `excluded_by_top_n` meaningful: the number of qualified people
-being left on the table.
+`select_candidates()` drops candidates with no email when `require_email=True`, then applies
+the threshold, then top-N to the ranked survivors — that ordering is what makes
+`excluded_by_top_n` meaningful: the number of qualified people being left on the table.
+
+`recommendation_for(score, threshold)` derives a candidate's recommendation label from the
+job's *current* threshold instead of trusting whatever label the LLM produced at scoring
+time — the LLM's label reflects the threshold that existed then, which goes stale the moment
+the recruiter moves the slider. The worker calls it when writing a new evaluation, and
+`routes/jobs.py::retag` calls it in bulk to re-bucket existing evaluations after a threshold
+change.
 
 ### `services/email.py`
 `render()` substitutes `{{placeholders}}` with a regex, deliberately **not** Jinja: templates
@@ -222,7 +245,8 @@ behind a long resume batch.
 2. read the stored PDF
 3. call `ai-service` `/process-resume` — one round trip
 4. write the extracted profile onto the candidate
-5. insert an `Evaluation`
+5. insert an `Evaluation`, computing `recommendation` via `recommendation_for()` against the
+   job's threshold (not the LLM's own label) and storing `llm_available` from the payload
 6. mark `completed`
 
 Every failure path — missing file, gate rejection, service outage, unexpected exception —
@@ -254,17 +278,20 @@ worker**, so the two cannot race.
 | `GET` | `/auth/me` | Current user |
 | `GET` `POST` | `/jobs` | List / create |
 | `GET` `PATCH` `DELETE` | `/jobs/{id}` | Detail / update / delete |
+| `POST` | `/jobs/{id}/retag` | Re-bucket recommendations at the current threshold |
 | `POST` | `/jobs/{id}/resumes` | Bulk upload → `202` |
 | `GET` | `/jobs/{id}/candidates` | Ranked list, filterable |
 | `GET` | `/candidates/{id}` | Profile + latest evaluation |
 | `GET` | `/candidates/{id}/evaluations` | Full history |
 | `GET` | `/candidates/{id}/file-token` → `/file` | Inline PDF preview |
-| `POST` | `/candidates/{id}/reevaluate` | Re-queue |
+| `POST` | `/candidates/{id}/reevaluate` | Re-queue one candidate |
+| `POST` | `/jobs/{id}/candidates/reevaluate` | Re-queue every candidate in the job |
 | `DELETE` | `/candidates/{id}` | Remove candidate and file |
 | `POST` | `/jobs/{id}/shortlist/preview` | Read-only what-if |
 | `POST` | `/jobs/{id}/shortlist` | Create snapshot |
 | `GET` | `/jobs/{id}/shortlists` · `/shortlists/{id}` | History |
-| `POST` | `/shortlists/{id}/notify` | Queue emails |
+| `POST` | `/shortlists/{id}/notify` | Queue emails for the whole shortlist |
+| `POST` | `/shortlists/{id}/entries/{entry_id}/notify` | Queue/retry email for one entry |
 | `GET` | `/shortlists/{id}/deliveries` | Delivery status |
 | `GET` | `/notification-defaults` | Starter template |
 | `GET` | `/dashboard/stats` | Aggregates |

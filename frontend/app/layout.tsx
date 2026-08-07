@@ -12,7 +12,7 @@ const displayFont = Space_Grotesk({
 const bodyFont = Manrope({ subsets: ["latin"], variable: "--font-body" });
 
 export const metadata: Metadata = {
-  title: "AI Resume Shortlister",
+  title: "AI Powered Resume Shortlisting",
   description:
     "Create a job, bulk-upload resumes, rank candidates against the role and notify your shortlist.",
 };

@@ -72,7 +72,9 @@ authentication — it takes a PDF and a job description and returns scores.
 
 ### 1. Recruiter creates a job
 
-`POST /jobs` with the description as text or as a PDF. If a PDF is supplied, `api-service`
+`POST /jobs` with the description as text or as a PDF, plus department, location and
+employment type (each a dropdown of common values with an "Other — type manually" escape
+hatch, since a fixed list can never cover every title). If a PDF is supplied, `api-service`
 calls `ai-service` `/extract-text` to turn it into text. The job stores that text, plus a
 `shortlist_threshold` (default 70) which the recruiter can move at any time.
 
@@ -99,20 +101,38 @@ passing the PDF bytes and the job description. Inside `ai-service`:
 2. GATE       empty / <50 words / <50% letters → reject          quality.py
                  ↓ fails fast, no model ever runs
 3. SEGMENT    split into sections under the token limit          segmenter.py
-4. SCORE      three independent signals, run concurrently:
+4. SCORE      two local signals, run concurrently:
                 4a  cross-encoder per section  → semantic        scoring.py
                 4b  fuzzy skill overlap        → skill           skills.py
-                4c  Gemini structured analysis → reasoning       llm.py
-              (Gemini also extracts the candidate's profile)
-5. FUSE       0.45·semantic + 0.20·skill + 0.35·gemini → 0-100   fusion.py
+                 ↓ semantic score < 15 → skip Gemini entirely, score from local signals only
+5. CLASSIFY+  one Gemini call does classification, profile        llm.py
+   ANALYZE    extraction and fit scoring together:
+                 ↓ not actually a resume → reject, no evaluation stored
+6. FUSE       0.45·semantic + 0.20·skill + 0.35·gemini → 0-100    fusion.py
+              (renormalises across surviving signals if Gemini is unreachable)
 ```
 
+The semantic floor in step 4 and the `is_resume` check in step 5 exist because a document
+can be well-formed and still be the wrong document — an unrelated report, or a resume for a
+completely different field. Neither case is a *quality* problem (`quality.py` would happily
+pass them), so they are rejected as a separate, later decision instead of stretched into
+the earlier gate.
+
 The worker then writes the extracted profile onto the candidate row, inserts an
-`evaluations` row, and sets `status=completed`. A gate rejection sets `status=failed`
-with a reason the recruiter can act on, and **produces no evaluation at all**.
+`evaluations` row — recording whether Gemini actually ran (`llm_available`) and a
+`recommendation` computed from the job's *current* threshold rather than read verbatim from
+the LLM's own label — and sets `status=completed`. A rejection at either the quality gate
+or the relevance check sets `status=failed` with a reason the recruiter can act on, and
+**produces no evaluation at all**.
 
 Every exit path leaves the candidate in a terminal state, so nothing can be stuck at
 "processing" after a crash.
+
+Two actions let the recruiter revisit that state afterwards without re-uploading anything:
+**retag** (`POST /jobs/{id}/retag`) recomputes every candidate's recommendation against the
+job's threshold without rescoring, and **re-evaluate** (per-candidate or bulk, for the whole
+job) re-queues a full rescore, keeping the previous evaluation as history rather than
+overwriting it.
 
 ### 4. Recruiter reviews and filters
 
@@ -129,6 +149,11 @@ Keeping them apart is deliberate. Collapsing them into one control hides the dif
 between *"12 qualified, I'm interviewing 5"* and *"5 qualified"* — and only the first tells
 the recruiter they are leaving qualified people behind. The UI surfaces that count
 explicitly as **left behind**.
+
+A candidate with no extractable email is dropped **before** the threshold and top-N cut, not
+merely flagged afterwards — there is no address to notify, so counting them toward "left
+behind" or a filled slot would be misleading. The preview reports this separately as
+**excluded by missing email**, distinct from left-behind-by-capacity.
 
 `POST /jobs/{id}/shortlist/preview` is read-only, so the recruiter can move both dials and
 see the consequences before committing.
@@ -218,7 +243,9 @@ users ──< jobs ──< candidates ──< evaluations
 - **candidates** — one uploaded resume: the extracted profile, the stored file, and
   pipeline state. `UNIQUE (job_id, content_sha256)` makes re-uploading a no-op.
 - **evaluations** — **append-only.** A re-run inserts a new row, never updates. Each row
-  carries `model_version`, so a score stays interpretable after the weights change.
+  carries `model_version`, so a score stays interpretable after the weights change, and
+  `llm_available`, so a score based on local signals only (Gemini unreachable, or skipped
+  under the semantic floor) is distinguishable from a full three-signal score.
 - **shortlists / shortlist_entries** — a frozen decision with copied-in scores.
 - **email_deliveries** — the exact body sent to each candidate, plus delivery status.
 
@@ -247,6 +274,21 @@ uncorrelated ways.
 the old parse-failure path that silently substituted a score of 50. If Gemini is
 unreachable the fusion step **renormalises across the remaining signals** rather than
 injecting a neutral 50 that would hide the outage.
+
+**Irrelevance is checked separately from quality, and after the cheap signals run.** A
+well-formed PDF that isn't a resume — or is a resume for an unrelated field — passes the
+quality gate fine, since that gate only asks "is there readable text here?". Semantic and
+skill scoring are cheap and always run; a low semantic score (<15) then skips the Gemini
+call entirely rather than spending one of a limited daily quota confirming what the local
+signal already showed, and Gemini's own `is_resume` check catches the documents that slip
+past a low-but-not-obviously-off-topic semantic score.
+
+**Recommendations are computed from the job's threshold, not read from the LLM's label.**
+Gemini's own recommendation is a snapshot of the threshold at the moment it scored the
+resume. If the recruiter moves the threshold afterwards, every existing recommendation
+would silently disagree with the new bar. `recommendation_for(score, threshold)` derives the
+label at read time, and **retag** re-runs it in bulk after a threshold change with no
+rescoring needed.
 
 **Evaluations are append-only with a stamped `model_version`.** Automated candidate
 ranking is regulated — NYC Local Law 144 and the EU AI Act both treat it as high-risk and

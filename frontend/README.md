@@ -83,8 +83,12 @@ again by magic bytes, since a client check is a convenience, not a control.
 
 ### `components/ui.tsx`
 The primitives: `Panel` (frosted card), `Button` (four variants, built-in loading spinner),
-`Field`, `Input`, `Textarea`, `Alert`, `StatusPill`, `DeliveryPill`, `Stat`, `EmptyState`,
-`Spinner`.
+`Field`, `Input`, `Textarea`, `Select`, `Alert`, `StatusPill`, `DeliveryPill`, `Stat`,
+`EmptyState`, `Spinner`.
+
+`Select` backs the department/location/employment-type pickers on the new-job form: a
+dropdown of common values plus an "Other — type manually" option that swaps in a free-text
+input, so the list never blocks an unusual title.
 
 ## Screens and flow
 
@@ -105,7 +109,8 @@ above-threshold counts.
 
 ### `app/jobs/new/page.tsx`
 Job details, description as pasted text **or** PDF, and the initial threshold slider.
-Submits as `FormData` because of the optional PDF.
+Department, location and employment type are each a `Select` dropdown of common values with
+an "Other — type manually" fallback. Submits as `FormData` because of the optional PDF.
 
 ### `app/jobs/[id]/page.tsx` — the main screen
 Four things on one page:
@@ -117,7 +122,14 @@ Four things on one page:
    `thresholdTouched` prevents a background poll from resetting the slider mid-drag.
 4. **Candidate table** — rank, name, role, score, recommendation, status, actions.
    Qualifying rows are tinted. Failed rows show the reason inline, so an unreadable PDF
-   explains itself.
+   explains itself. A completed row with no extracted email shows **"No email found"**
+   instead — that candidate can still qualify but will be excluded from any shortlist. A row
+   where Gemini didn't run (`llm_available: false`) shows **"AI review unavailable"** instead,
+   since its score reflects semantic and skill matching only.
+
+Two extra actions sit alongside the table: **Retag** re-buckets every recommendation against
+the current threshold without rescoring (fast, use after moving the slider), and
+**Re-analyse all** re-queues every candidate for a full rescore.
 
 **Polling** runs only while `pending + processing > 0` and stops once everything settles.
 
@@ -132,12 +144,14 @@ Four numbered steps, mirroring the two separate decisions:
 The preview call is debounced 250 ms so dragging the slider doesn't fire a request per step.
 
 The **left behind** stat is the point of the screen: qualified candidates excluded by the
-top-N limit. A warning appears whenever it is non-zero, and another when a selected
-candidate has no email in their resume.
+top-N limit. A separate, always-distinct count — **excluded by missing email** — covers
+qualified candidates dropped before the cut because there's no address to notify; they never
+consume a slot, so they don't count as "left behind" either.
 
 ### `app/jobs/[id]/history/page.tsx`
 Past shortlists with the scores **as they stood at selection**, plus per-recipient delivery
-status. Polls while any delivery is pending.
+status. Polls while any delivery is pending. Each entry has its own **Notify** button to
+send or retry that one recipient, alongside "Notify all" for the whole batch.
 
 ### `app/candidates/[id]/page.tsx`
 Split view: the rendered PDF beside the analysis.
@@ -150,6 +164,10 @@ so the page first fetches a short-lived, candidate-scoped token from
 Alongside it: extracted contact details, the overall score with its three-signal breakdown
 (semantic / skills / AI), summary, category chart, matching and missing skills, strengths
 and weaknesses, and the full analysis history when a candidate has been re-analysed.
+
+When `evaluation.llm_available` is `false`, a warning panel explains that Gemini couldn't be
+reached and the score reflects semantic and skill matching only — the same signal shown as
+the terser "AI review unavailable" pill on the job's candidate table.
 
 ## Styling
 
@@ -193,10 +211,11 @@ npm run build        # production build
 
 | Variable | Purpose |
 |---|---|
-| `NEXT_PUBLIC_API_BASE_URL` | API origin. **Baked in at build time**, not read at runtime. |
+| `NEXT_PUBLIC_API_BASE_URL` | API origin the **browser** calls. **Baked in at build time**, not read at runtime. |
+| `API_INTERNAL_URL` | API origin the **Next.js server** rewrites `/api/:path*` to (`next.config.ts`). Defaults to `http://localhost:8000`. |
 
-Because it is compiled into the bundle, the production `Dockerfile` takes it as a build
-`ARG`. Changing it requires a rebuild, not a restart.
+Because `NEXT_PUBLIC_API_BASE_URL` is compiled into the bundle, the production `Dockerfile`
+takes it as a build `ARG`. Changing it requires a rebuild, not a restart.
 
 If you change the frontend's port, change **`FRONTEND_ORIGIN`** too — otherwise CORS on
 `api-service` will reject the browser's requests.
