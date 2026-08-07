@@ -65,65 +65,70 @@ export default function JobsPage() {
         )}
 
         {jobs && jobs.length > 0 && (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {jobs.map((job) => {
-              const analysing = job.candidate_count - job.completed_count;
-              return (
-                <Link key={job.id} href={`/jobs/${job.id}`}>
-                  <Panel className="h-full p-6 transition-colors hover:border-accent-500/30">
-                    <div className="flex items-start justify-between gap-3">
-                      <h2 className="font-display text-lg font-semibold leading-tight text-white">
-                        {job.title}
-                      </h2>
-                      <span
-                        className={`shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium ${
-                          STATUS_TONE[job.status]
-                        }`}
-                      >
-                        {job.status}
-                      </span>
-                    </div>
+          <Panel className="p-0">
+            <ul className="divide-y divide-white/5">
+              {jobs.map((job) => {
+                const analysing = job.candidate_count - job.completed_count;
+                return (
+                  <li key={job.id}>
+                    <Link
+                      href={`/jobs/${job.id}`}
+                      className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr] items-center gap-4 px-6 py-4 transition-colors hover:bg-white/[0.03]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-3">
+                          <h2 className="truncate font-display text-base font-semibold text-white">
+                            {job.title}
+                          </h2>
+                          <span
+                            className={`shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium ${
+                              STATUS_TONE[job.status]
+                            }`}
+                          >
+                            {job.status}
+                          </span>
+                        </div>
+                        {(job.department || job.location) && (
+                          <p className="mt-1 truncate text-xs text-slate-500">
+                            {[job.department, job.location].filter(Boolean).join(" · ")}
+                          </p>
+                        )}
+                      </div>
 
-                    {(job.department || job.location) && (
-                      <p className="mt-1 text-sm text-slate-400">
-                        {[job.department, job.location].filter(Boolean).join(" · ")}
-                      </p>
-                    )}
-
-                    <div className="mt-5 grid grid-cols-3 gap-3 border-t border-white/5 pt-4">
                       <div>
-                        <div className="font-display text-xl font-bold text-white">
+                        <div className="font-display text-lg font-semibold text-white">
                           {job.candidate_count}
                         </div>
-                        <div className="text-xs text-slate-500">candidates</div>
+                        <div className="text-xs text-slate-500">
+                          {analysing > 0 ? `${analysing} analysing` : "candidates"}
+                        </div>
                       </div>
+
                       <div>
-                        <div className="font-display text-xl font-bold text-accent-500">
+                        <div className="font-display text-lg font-semibold text-accent-500">
                           {job.above_threshold_count}
                         </div>
                         <div className="text-xs text-slate-500">
                           ≥ {job.shortlist_threshold.toFixed(0)}%
                         </div>
                       </div>
+
                       <div>
-                        <div className="font-display text-xl font-bold text-white">
+                        <div className="font-display text-lg font-semibold text-white">
                           {job.shortlist_count}
                         </div>
                         <div className="text-xs text-slate-500">shortlists</div>
                       </div>
-                    </div>
 
-                    <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
-                      <span>{formatDate(job.created_at)}</span>
-                      {analysing > 0 && (
-                        <span className="text-accent-100">{analysing} still analysing</span>
-                      )}
-                    </div>
-                  </Panel>
-                </Link>
-              );
-            })}
-          </div>
+                      <div className="text-right text-xs text-slate-500">
+                        {formatDate(job.created_at)}
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </Panel>
         )}
       </div>
     </AppShell>

@@ -23,6 +23,7 @@ import {
   Spinner,
   Stat,
   StatusPill,
+  Tooltip,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { formatDateTime, recommendationTone, scoreTone } from "@/lib/format";
@@ -178,31 +179,31 @@ export default function JobDetailPage() {
         <div>
           <Link
             href="/jobs"
-            className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
+            className="inline-flex items-center gap-1 text-base text-slate-400 hover:text-white"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-5 w-5" />
             All jobs
           </Link>
 
           <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 className="font-display text-2xl font-bold text-white">{job.title}</h1>
-              <p className="mt-1 text-sm text-slate-400">
+              <h1 className="font-display text-3xl font-bold text-white">{job.title}</h1>
+              <p className="mt-1 text-base text-slate-400">
                 {[job.department, job.location, job.employment_type].filter(Boolean).join(" · ") ||
                   "No additional details"}
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-3">
               <Link href={`/jobs/${jobId}/history`}>
                 <Button variant="secondary">
-                  <History className="h-4 w-4" />
+                  <History className="h-5 w-5" />
                   History
                 </Button>
               </Link>
               <Link href={`/jobs/${jobId}/shortlist`}>
                 <Button>
                   Build shortlist
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowRight className="h-5 w-5" />
                 </Button>
               </Link>
             </div>
@@ -232,10 +233,10 @@ export default function JobDetailPage() {
           />
         </div>
 
-        <Panel className="space-y-4 p-6">
+        <Panel className="space-y-4 p-7">
           <div>
-            <h2 className="font-display text-lg font-semibold text-white">Add resumes</h2>
-            <p className="mt-1 text-sm text-slate-400">
+            <h2 className="font-display text-xl font-semibold text-white">Add resumes</h2>
+            <p className="mt-1 text-base text-slate-400">
               Upload as many PDFs as you like. Each is queued, parsed and scored against this job.
             </p>
           </div>
@@ -253,7 +254,7 @@ export default function JobDetailPage() {
               <div className="font-medium">
                 {rejections.length} file{rejections.length > 1 ? "s were" : " was"} not accepted
               </div>
-              <ul className="mt-1 space-y-0.5 text-xs">
+              <ul className="mt-1 space-y-0.5 text-sm">
                 {rejections.map((rejection) => (
                   <li key={rejection.filename}>
                     <span className="font-medium">{rejection.filename}</span> — {rejection.reason}
@@ -270,18 +271,18 @@ export default function JobDetailPage() {
           )}
         </Panel>
 
-        <Panel className="space-y-3 p-6">
+        <Panel className="space-y-4 p-7">
           <div className="flex items-baseline justify-between">
             <div>
-              <h2 className="font-display text-lg font-semibold text-white">
+              <h2 className="font-display text-xl font-semibold text-white">
                 Selection threshold
               </h2>
-              <p className="mt-1 text-sm text-slate-400">
+              <p className="mt-1 text-base text-slate-400">
                 {passing.length} of {job.counts.completed} analysed candidate
                 {job.counts.completed === 1 ? "" : "s"} qualify at this score.
               </p>
             </div>
-            <span className={`font-display text-3xl font-bold ${scoreTone(threshold)}`}>
+            <span className={`font-display text-4xl font-bold ${scoreTone(threshold)}`}>
               {threshold}%
             </span>
           </div>
@@ -296,11 +297,11 @@ export default function JobDetailPage() {
               thresholdTouched.current = true;
               setThreshold(Number(event.target.value));
             }}
-            className="w-full accent-accent-500"
+            className="h-2 w-full accent-accent-500"
           />
 
           {dirty && (
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-4">
               <Button onClick={saveThreshold} loading={savingThreshold}>
                 Save as the job default
               </Button>
@@ -309,7 +310,7 @@ export default function JobDetailPage() {
                   thresholdTouched.current = false;
                   setThreshold(job.shortlist_threshold);
                 }}
-                className="text-sm text-slate-400 hover:text-white"
+                className="text-base text-slate-400 hover:text-white"
               >
                 Reset to {job.shortlist_threshold.toFixed(0)}%
               </button>
@@ -317,13 +318,13 @@ export default function JobDetailPage() {
           )}
 
           {!dirty && job.counts.completed > 0 && (
-            <div className="flex items-center gap-3 border-t border-white/5 pt-3">
+            <div className="flex items-center gap-4 border-t border-white/5 pt-4">
               <Button variant="secondary" onClick={retag} loading={retagging}>
-                <RefreshCw className="h-4 w-4" />
+                <RefreshCw className="h-5 w-5" />
                 Retag {job.counts.completed} analysed candidate
                 {job.counts.completed === 1 ? "" : "s"}
               </Button>
-              <span className="text-xs text-slate-500">
+              <span className="text-sm text-slate-500">
                 Recomputes recommendations at {job.shortlist_threshold.toFixed(0)}% without
                 re-running analysis.
               </span>
@@ -332,18 +333,18 @@ export default function JobDetailPage() {
         </Panel>
 
         <Panel>
-          <div className="flex items-center justify-between border-b border-white/5 px-6 py-4">
-            <h2 className="font-display text-lg font-semibold text-white">Candidates</h2>
-            <div className="flex items-center gap-3">
+          <div className="flex items-center justify-between border-b border-white/5 px-7 py-5">
+            <h2 className="font-display text-xl font-semibold text-white">Candidates</h2>
+            <div className="flex items-center gap-4">
               {working > 0 && (
-                <span className="flex items-center gap-2 text-xs text-accent-100">
-                  <RefreshCw className="h-3 w-3 animate-spin" />
+                <span className="flex items-center gap-2 text-sm text-accent-100">
+                  <RefreshCw className="h-4 w-4 animate-spin" />
                   Analysing {working}…
                 </span>
               )}
               {candidates.length > 0 && (
                 <Button variant="secondary" onClick={reanalyseAll} loading={reanalysingAll}>
-                  <RefreshCw className="h-4 w-4" />
+                  <RefreshCw className="h-5 w-5" />
                   Re-analyse all
                 </Button>
               )}
@@ -352,22 +353,22 @@ export default function JobDetailPage() {
 
           {candidates.length === 0 ? (
             <EmptyState
-              icon={<Users className="h-10 w-10" />}
+              icon={<Users className="h-12 w-12" />}
               title="No candidates yet"
               description="Upload resume PDFs above. They are queued immediately and scored in the background."
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] text-sm">
+              <table className="w-full min-w-[960px] text-base">
                 <thead>
-                  <tr className="border-b border-white/5 text-left text-xs uppercase tracking-wide text-slate-500">
-                    <th className="px-6 py-3 font-medium">#</th>
-                    <th className="px-3 py-3 font-medium">Candidate</th>
-                    <th className="px-3 py-3 font-medium">Current role</th>
-                    <th className="px-3 py-3 font-medium">Score</th>
-                    <th className="px-3 py-3 font-medium">Recommendation</th>
-                    <th className="px-3 py-3 font-medium">Status</th>
-                    <th className="px-6 py-3 text-right font-medium">Actions</th>
+                  <tr className="border-b border-white/5 text-left text-sm uppercase tracking-wide text-slate-500">
+                    <th className="px-7 py-4 font-medium">#</th>
+                    <th className="px-4 py-4 font-medium">Candidate</th>
+                    <th className="px-4 py-4 font-medium">Current role</th>
+                    <th className="px-4 py-4 font-medium">Score</th>
+                    <th className="px-4 py-4 font-medium">Recommendation</th>
+                    <th className="px-4 py-4 font-medium">Status</th>
+                    <th className="px-7 py-4 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
@@ -381,16 +382,16 @@ export default function JobDetailPage() {
                           qualifies ? "bg-accent-500/[0.04]" : ""
                         }`}
                       >
-                        <td className="px-6 py-3 text-slate-500">{index + 1}</td>
+                        <td className="px-7 py-4 text-slate-500">{index + 1}</td>
 
-                        <td className="px-3 py-3">
+                        <td className="px-4 py-4">
                           <Link
                             href={`/candidates/${candidate.id}`}
                             className="font-medium text-white hover:text-accent-500"
                           >
                             {candidate.full_name ?? candidate.original_filename}
                           </Link>
-                          <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                          <div className="mt-0.5 flex items-center gap-2 text-sm text-slate-500">
                             {candidate.email ? (
                               <span className="truncate">{candidate.email}</span>
                             ) : (
@@ -404,21 +405,21 @@ export default function JobDetailPage() {
                           </div>
                         </td>
 
-                        <td className="px-3 py-3 text-slate-300">
+                        <td className="px-4 py-4 text-slate-300">
                           {candidate.current_title ?? "—"}
                           {candidate.current_company && (
-                            <div className="text-xs text-slate-500">
+                            <div className="text-sm text-slate-500">
                               {candidate.current_company}
                             </div>
                           )}
                         </td>
 
-                        <td className="px-3 py-3">
+                        <td className="px-4 py-4">
                           {candidate.overall_score === null ? (
                             <span className="text-slate-600">—</span>
                           ) : (
                             <span
-                              className={`font-display text-lg font-bold ${scoreTone(
+                              className={`font-display text-xl font-bold ${scoreTone(
                                 candidate.overall_score,
                               )}`}
                             >
@@ -427,10 +428,10 @@ export default function JobDetailPage() {
                           )}
                         </td>
 
-                        <td className="px-3 py-3">
+                        <td className="px-4 py-4">
                           {candidate.recommendation ? (
                             <span
-                              className={`rounded-md border px-2 py-0.5 text-xs font-medium ${recommendationTone(
+                              className={`rounded-md border px-2.5 py-1 text-sm font-medium ${recommendationTone(
                                 candidate.recommendation,
                               )}`}
                             >
@@ -441,11 +442,11 @@ export default function JobDetailPage() {
                           )}
                         </td>
 
-                        <td className="px-3 py-3">
+                        <td className="px-4 py-4">
                           <StatusPill status={candidate.status} />
                           {candidate.failure_reason && (
                             <div
-                              className="mt-1 max-w-[240px] text-xs text-rose-300"
+                              className="mt-1 line-clamp-2 max-w-[240px] text-sm text-rose-300"
                               title={candidate.failure_reason}
                             >
                               {candidate.failure_reason}
@@ -453,31 +454,37 @@ export default function JobDetailPage() {
                           )}
                         </td>
 
-                        <td className="px-6 py-3">
+                        <td className="px-7 py-4">
                           <div className="flex items-center justify-end gap-1">
-                            <Link href={`/candidates/${candidate.id}`}>
+                            <Tooltip label="View resume and analysis">
+                              <Link href={`/candidates/${candidate.id}`}>
+                                <button
+                                  aria-label="View resume and analysis"
+                                  className="rounded-lg p-2.5 text-slate-400 hover:bg-white/5 hover:text-white"
+                                >
+                                  <FileText className="h-5 w-5" />
+                                </button>
+                              </Link>
+                            </Tooltip>
+                            <Tooltip label="Re-analyse">
                               <button
-                                className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white"
-                                title="View resume and analysis"
+                                onClick={() => reanalyse(candidate.id)}
+                                disabled={candidate.status === "processing"}
+                                aria-label="Re-analyse"
+                                className="rounded-lg p-2.5 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30"
                               >
-                                <FileText className="h-4 w-4" />
+                                <RefreshCw className="h-5 w-5" />
                               </button>
-                            </Link>
-                            <button
-                              onClick={() => reanalyse(candidate.id)}
-                              disabled={candidate.status === "processing"}
-                              className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-30"
-                              title="Re-analyse"
-                            >
-                              <RefreshCw className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => removeCandidate(candidate.id)}
-                              className="rounded-lg p-2 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"
-                              title="Remove"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            </Tooltip>
+                            <Tooltip label="Remove">
+                              <button
+                                onClick={() => removeCandidate(candidate.id)}
+                                aria-label="Remove"
+                                className="rounded-lg p-2.5 text-slate-400 hover:bg-rose-500/10 hover:text-rose-300"
+                              >
+                                <Trash2 className="h-5 w-5" />
+                              </button>
+                            </Tooltip>
                           </div>
                         </td>
                       </tr>
@@ -489,7 +496,7 @@ export default function JobDetailPage() {
           )}
         </Panel>
 
-        <p className="text-xs text-slate-600">
+        <p className="text-sm text-slate-600">
           Last refreshed {formatDateTime(new Date().toISOString())}
         </p>
       </div>
