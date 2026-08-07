@@ -5,8 +5,74 @@ import { useState } from "react";
 
 import { AppShell } from "@/components/AppShell";
 import { Dropzone } from "@/components/Dropzone";
-import { Alert, Button, Field, Input, Panel, Textarea } from "@/components/ui";
+import { Alert, Button, Field, Input, Panel, Select, Textarea } from "@/components/ui";
 import { api } from "@/lib/api";
+
+const DEPARTMENTS = [
+  "Engineering",
+  "Product",
+  "Design",
+  "Data & Analytics",
+  "Sales",
+  "Marketing",
+  "Customer Support",
+  "Operations",
+  "Finance",
+  "Human Resources",
+];
+
+const LOCATIONS = ["Remote", "Hybrid", "On-site"];
+
+const EMPLOYMENT_TYPES = ["Full-time", "Part-time", "Contract", "Internship"];
+
+const CUSTOM_OPTION = "__custom__";
+
+function OptionOrCustomField({
+  label,
+  options,
+  value,
+  isCustom,
+  placeholder,
+  onSelect,
+  onCustomChange,
+  onReset,
+}: {
+  label: string;
+  options: string[];
+  value: string;
+  isCustom: boolean;
+  placeholder: string;
+  onSelect: (value: string) => void;
+  onCustomChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onReset: () => void;
+}) {
+  return (
+    <Field label={label}>
+      {isCustom ? (
+        <div className="space-y-1">
+          <Input value={value} onChange={onCustomChange} placeholder={placeholder} autoFocus />
+          <button
+            type="button"
+            onClick={onReset}
+            className="text-xs text-slate-500 hover:text-slate-300"
+          >
+            Choose from list instead
+          </button>
+        </div>
+      ) : (
+        <Select value={value} onChange={(event) => onSelect(event.target.value)}>
+          <option value="">{placeholder}</option>
+          {options.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+          <option value={CUSTOM_OPTION}>Other (type manually)…</option>
+        </Select>
+      )}
+    </Field>
+  );
+}
 
 export default function NewJobPage() {
   const router = useRouter();
@@ -18,6 +84,11 @@ export default function NewJobPage() {
     employment_type: "",
     description_text: "",
   });
+  const [customFields, setCustomFields] = useState({
+    department: false,
+    location: false,
+    employment_type: false,
+  });
   const [threshold, setThreshold] = useState(70);
   const [jdFiles, setJdFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -25,8 +96,22 @@ export default function NewJobPage() {
 
   const update =
     (key: keyof typeof form) =>
-    (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
       setForm((previous) => ({ ...previous, [key]: event.target.value }));
+
+  const selectOption = (key: keyof typeof customFields) => (value: string) => {
+    if (value === CUSTOM_OPTION) {
+      setCustomFields((previous) => ({ ...previous, [key]: true }));
+      setForm((previous) => ({ ...previous, [key]: "" }));
+    } else {
+      setForm((previous) => ({ ...previous, [key]: value }));
+    }
+  };
+
+  const resetToList = (key: keyof typeof customFields) => () => {
+    setCustomFields((previous) => ({ ...previous, [key]: false }));
+    setForm((previous) => ({ ...previous, [key]: "" }));
+  };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -84,19 +169,36 @@ export default function NewJobPage() {
             </Field>
 
             <div className="grid gap-4 sm:grid-cols-3">
-              <Field label="Department">
-                <Input value={form.department} onChange={update("department")} placeholder="Engineering" />
-              </Field>
-              <Field label="Location">
-                <Input value={form.location} onChange={update("location")} placeholder="Remote" />
-              </Field>
-              <Field label="Type">
-                <Input
-                  value={form.employment_type}
-                  onChange={update("employment_type")}
-                  placeholder="Full-time"
-                />
-              </Field>
+              <OptionOrCustomField
+                label="Department"
+                options={DEPARTMENTS}
+                value={form.department}
+                isCustom={customFields.department}
+                placeholder="Select department…"
+                onSelect={selectOption("department")}
+                onCustomChange={update("department")}
+                onReset={resetToList("department")}
+              />
+              <OptionOrCustomField
+                label="Location"
+                options={LOCATIONS}
+                value={form.location}
+                isCustom={customFields.location}
+                placeholder="Select location…"
+                onSelect={selectOption("location")}
+                onCustomChange={update("location")}
+                onReset={resetToList("location")}
+              />
+              <OptionOrCustomField
+                label="Type"
+                options={EMPLOYMENT_TYPES}
+                value={form.employment_type}
+                isCustom={customFields.employment_type}
+                placeholder="Select type…"
+                onSelect={selectOption("employment_type")}
+                onCustomChange={update("employment_type")}
+                onReset={resetToList("employment_type")}
+              />
             </div>
           </Panel>
 

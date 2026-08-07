@@ -90,6 +90,11 @@ or photographed resume is images, and extraction returns `""`. The message says 
 Being a distinct stage matters: it is one place, before the models, where the question is
 answered once.
 
+Word count and alpha ratio can't tell a resume from an unrelated document — an assignment
+write-up or a report is just as dense and readable. `services.process_resume()` handles that
+after this gate, not in it: see the semantic-floor check below `pipeline/scoring.py` and
+`llm.evaluate_candidate()`'s `is_resume` flag.
+
 ### `pipeline/segmenter.py` — chunking
 Splits a resume into sections (`experience`, `skills`, `education`, …) by matching heading
 patterns, then windows any oversized section with overlap. Falls back to plain windows when
@@ -121,6 +126,12 @@ candidate relevant throughout should outrank one with a single lucky hit.
 
 The model loads lazily via `load_reranker()` and is cached in the module.
 
+`services.process_resume()` also uses this score as a floor before spending a Gemini call:
+below `min_semantic_for_llm` (default 15), the document is either irrelevant to the job or
+not a resume at all, and either way isn't worth an API call — Gemini's free tier caps at 20
+requests/day. The result still gets a score, from local signals only, and a summary that says
+so.
+
 ### `pipeline/skills.py` — literal coverage
 Extracts required skills from the JD using a built-in lexicon with aliases (`k8s` →
 `kubernetes`, `reactjs` → `react`), then checks each against the resume — exact match first,
@@ -138,19 +149,22 @@ To extend coverage, add to `SKILL_LEXICON` — the alias map and search order re
 automatically.
 
 ### `pipeline/llm.py` — Gemini
-Two calls, both using **`response_schema`**, which constrains the decoder so malformed JSON
-is structurally impossible. That removed the old parse-failure path that silently
-substituted a score of 50.
+All calls use **`response_schema`**, which constrains the decoder so malformed JSON is
+structurally impossible. That removed the old parse-failure path that silently substituted a
+score of 50.
 
-- **`extract_profile()`** — name, email, phone, location, LinkedIn, GitHub, current role,
-  years of experience, highest qualification. Prompted to copy verbatim and return `null`
-  rather than infer, because an invented phone number is worse than a missing one.
-- **`analyze()`** — score, recommendation, matching/missing skills, strengths, weaknesses,
-  category scores, summary.
+- **`evaluate_candidate()`** — the one `process_resume()` actually calls. Classification,
+  profile extraction and fit scoring in a **single** round trip: is this even a resume
+  (`is_resume` / `rejection_reason`), name/email/phone/…, and the gemini score/recommendation/
+  strengths/weaknesses/summary. One call instead of three matters because Gemini's free tier
+  is 20 requests/day — three calls per resume meant maybe six resumes before the quota was
+  gone for the day, and everything after that silently degraded to local-only scoring.
+- **`extract_profile()`** / **`analyze()`** — the older, separate calls. Still used by the
+  standalone `/extract-profile` and `/evaluate` endpoints, not by `process_resume()`.
 
-`_generate()` retries three times with exponential backoff. `analyze()` returns **`None`**
-when the model is unreachable — deliberately not a default score, so the caller must decide
-what an outage means.
+`_generate()` retries three times with exponential backoff. Every one of these returns
+**`None`** when the model is unreachable — deliberately not a default score, so the caller
+must decide what an outage means.
 
 ### `pipeline/fusion.py` — one number
 `0.45 × semantic + 0.20 × skill + 0.35 × gemini`.
@@ -211,7 +225,7 @@ skills.compare(job_description, resume)     # SkillReport(required=…, missing=
 | `HF_HOME` | `/models` | Weight cache. Mapped to a volume so it downloads once. |
 
 Weights, gate limits and chunk sizes are in `core/config.py` and overridable by environment
-variable (`WEIGHT_SEMANTIC`, `MIN_WORDS`, `MAX_CHUNK_WORDS`, …).
+variable (`WEIGHT_SEMANTIC`, `MIN_WORDS`, `MAX_CHUNK_WORDS`, `MIN_SEMANTIC_FOR_LLM`, …).
 
 ## Extending it
 

@@ -8,6 +8,7 @@ from app.models import Candidate, CandidateStatus, DeliveryStatus, EmailDelivery
 from app.services import email as email_service
 from app.services import storage
 from app.services.ai_client import AIServiceError, DocumentRejected, get_ai_client
+from app.services.selection import recommendation_for
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +77,17 @@ def process_candidate(candidate_id: int) -> None:
         candidate.page_count = result.get("page_count")
 
         payload = result.get("evaluation") or {}
+        overall_score = payload.get("overall_score", 0.0)
         db.add(
             Evaluation(
                 candidate_id=candidate.id,
                 semantic_score=payload.get("semantic_score", 0.0),
                 skill_score=payload.get("skill_score", 0.0),
                 gemini_score=payload.get("gemini_score", 0.0),
-                overall_score=payload.get("overall_score", 0.0),
-                recommendation=payload.get("recommendation", "Review"),
+                overall_score=overall_score,
+                # Tag is bucketed from this job's threshold, not the LLM's own
+                # recommendation string, so it always matches what the recruiter set.
+                recommendation=recommendation_for(overall_score, candidate.job.shortlist_threshold),
                 experience_score=payload.get("experience_score", 0.0),
                 education_score=payload.get("education_score", 0.0),
                 skills_score=payload.get("skills_score", 0.0),
@@ -94,6 +98,7 @@ def process_candidate(candidate_id: int) -> None:
                 section_scores=payload.get("section_scores", {}),
                 summary=payload.get("summary", ""),
                 model_version=payload.get("model_version", "unknown"),
+                llm_available=payload.get("llm_available", False),
             )
         )
         candidate.status = CandidateStatus.completed

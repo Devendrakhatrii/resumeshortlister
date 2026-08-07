@@ -240,11 +240,12 @@ export default function ShortlistPage() {
               </Alert>
             )}
 
-            {preview.missing_email_count > 0 && (
+            {preview.excluded_by_missing_email > 0 && (
               <Alert tone="warning">
-                {preview.missing_email_count} selected candidate
-                {preview.missing_email_count === 1 ? " has" : "s have"} no email address in their
-                resume and cannot be notified automatically.
+                {preview.excluded_by_missing_email} qualified candidate
+                {preview.excluded_by_missing_email === 1 ? "" : "s"} left out because no email
+                address was found in their resume — they can't be notified, so they don't take a
+                shortlist slot. Add an email to their profile and re-analyse to include them.
               </Alert>
             )}
 
@@ -292,13 +293,7 @@ export default function ShortlistPage() {
                               <div className="text-xs text-slate-500">{candidate.current_title}</div>
                             )}
                           </td>
-                          <td className="px-3 py-3">
-                            {candidate.has_email ? (
-                              <span className="text-slate-300">{candidate.email}</span>
-                            ) : (
-                              <span className="text-sand-500">Not found</span>
-                            )}
-                          </td>
+                          <td className="px-3 py-3 text-slate-300">{candidate.email}</td>
                           <td className="px-3 py-3">
                             <span
                               className={`font-display text-lg font-bold ${scoreTone(

@@ -101,6 +101,7 @@ export const api = {
   updateJob: (id: number, payload: Record<string, unknown>) =>
     request<JobDetail>(`/jobs/${id}`, { method: "PATCH", ...json(payload) }),
   deleteJob: (id: number) => request<void>(`/jobs/${id}`, { method: "DELETE" }),
+  retagJob: (id: number) => request<JobDetail>(`/jobs/${id}/retag`, { method: "POST" }),
 
   // candidates
   uploadResumes: (jobId: number, files: File[]) => {
@@ -122,6 +123,8 @@ export const api = {
   getCandidate: (id: number) => request<CandidateDetail>(`/candidates/${id}`),
   candidateHistory: (id: number) => request<Evaluation[]>(`/candidates/${id}/evaluations`),
   reevaluate: (id: number) => request<void>(`/candidates/${id}/reevaluate`, { method: "POST" }),
+  reevaluateAll: (jobId: number) =>
+    request<{ queued: number }>(`/jobs/${jobId}/candidates/reevaluate`, { method: "POST" }),
   deleteCandidate: (id: number) => request<void>(`/candidates/${id}`, { method: "DELETE" }),
 
   fileToken: (id: number) =>
@@ -142,6 +145,15 @@ export const api = {
     request<{ subject: string; body_template: string }>("/notification-defaults"),
   notify: (id: number, payload: { subject: string; body_template: string }) =>
     request<NotifyResult>(`/shortlists/${id}/notify`, { method: "POST", ...json(payload) }),
+  notifyEntry: (
+    shortlistId: number,
+    entryId: number,
+    payload: { subject: string; body_template: string },
+  ) =>
+    request<NotifyResult>(`/shortlists/${shortlistId}/entries/${entryId}/notify`, {
+      method: "POST",
+      ...json(payload),
+    }),
 
   // dashboard
   stats: () => request<DashboardStats>("/dashboard/stats"),

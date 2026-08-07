@@ -142,7 +142,11 @@ class Candidate(Base):
 
     @property
     def latest_evaluation(self) -> "Evaluation | None":
-        return self.evaluations[0] if self.evaluations else None
+        """None unless the candidate is currently completed, so a failed re-analysis
+        never surfaces a stale score from a previous, since-superseded run."""
+        if self.status != CandidateStatus.completed or not self.evaluations:
+            return None
+        return self.evaluations[0]
 
     @property
     def display_name(self) -> str:
@@ -180,6 +184,10 @@ class Evaluation(Base):
     # Which scoring configuration produced this row. Without it, history becomes
     # uninterpretable the first time the weights change.
     model_version: Mapped[str] = mapped_column(String(64), default="v1")
+    # False when Gemini didn't run (quota, outage) for this row. Distinguishes "the
+    # resume genuinely has no email" from "we never got to look" — the two look
+    # identical if you only check whether candidate.email is set.
+    llm_available: Mapped[bool] = mapped_column(default=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

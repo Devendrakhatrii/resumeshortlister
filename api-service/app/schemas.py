@@ -112,6 +112,7 @@ class EvaluationOut(ORMModel):
     section_scores: dict[str, float]
     summary: str
     model_version: str
+    llm_available: bool
     created_at: datetime
 
 
@@ -141,6 +142,7 @@ class CandidateListItem(CandidateOut):
     recommendation: str | None = None
     evaluated_at: datetime | None = None
     above_threshold: bool = False
+    llm_available: bool | None = None
 
 
 class CandidateDetail(CandidateOut):
@@ -194,7 +196,7 @@ class ShortlistPreview(BaseModel):
     # Surfaced deliberately: "12 qualified, interviewing 5" is a different situation
     # from "5 qualified", and only the first tells the recruiter what they are leaving behind.
     excluded_by_top_n: int
-    missing_email_count: int
+    excluded_by_missing_email: int
     candidates: list[ShortlistCandidate]
 
 

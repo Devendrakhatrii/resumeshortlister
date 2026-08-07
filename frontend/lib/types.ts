@@ -68,6 +68,7 @@ export interface Evaluation {
   section_scores: Record<string, number>;
   summary: string;
   model_version: string;
+  llm_available: boolean;
   created_at: string;
 }
 
@@ -97,6 +98,7 @@ export interface CandidateListItem extends Candidate {
   recommendation: string | null;
   evaluated_at: string | null;
   above_threshold: boolean;
+  llm_available: boolean | null;
 }
 
 export interface CandidateDetail extends Candidate {
@@ -134,7 +136,7 @@ export interface ShortlistPreview {
   passed_threshold_count: number;
   selected_count: number;
   excluded_by_top_n: number;
-  missing_email_count: number;
+  excluded_by_missing_email: number;
   candidates: ShortlistCandidate[];
 }
 

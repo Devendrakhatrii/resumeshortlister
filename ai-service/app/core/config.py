@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     min_words: int = Field(default=50)
     min_alpha_ratio: float = Field(default=0.5)
 
+    # Below this semantic score, a document is either irrelevant to the job or not a
+    # resume at all — either way not worth spending a Gemini call on. Gemini's free
+    # tier caps at 20 requests/day, and every document previously cost up to three
+    # calls (classify, profile, analyse), so this gate matters for staying on budget,
+    # not just latency.
+    min_semantic_for_llm: float = Field(default=15.0)
+
     # Chunking. Kept well under the 512-token model limit once the JD is prepended.
     max_chunk_words: int = Field(default=220)
     max_jd_words: int = Field(default=250)

@@ -41,6 +41,37 @@ class ResumeAnalysis(BaseModel):
     summary: str
 
 
+class CandidateEvaluation(BaseModel):
+    """Classification, profile extraction and fit scoring in one response — one
+    Gemini call per resume instead of three. Gemini's free tier is 20 requests/day,
+    so this is the difference between ~20 resumes/day and ~6."""
+
+    is_resume: bool
+    rejection_reason: str = ""
+
+    full_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    location: str | None = None
+    linkedin_url: str | None = None
+    github_url: str | None = None
+    current_title: str | None = None
+    current_company: str | None = None
+    total_experience_years: float | None = None
+    highest_education: str | None = None
+
+    gemini_score: int = Field(ge=0, le=100)
+    recommendation: str
+    matching_skills: list[str]
+    missing_skills: list[str]
+    strengths: list[str]
+    weaknesses: list[str]
+    experience_score: int = Field(ge=0, le=100)
+    education_score: int = Field(ge=0, le=100)
+    skills_score: int = Field(ge=0, le=100)
+    summary: str
+
+
 @lru_cache(maxsize=1)
 def get_client() -> genai.Client:
     return genai.Client(api_key=get_settings().google_api_key)
@@ -120,11 +151,67 @@ Score the candidate:
     if not isinstance(analysis, ResumeAnalysis):
         return None
 
-    normalised = analysis.recommendation.strip().lower().replace("-", " ").replace("_", " ")
-    analysis.recommendation = {
+    analysis.recommendation = _normalise_recommendation(analysis.recommendation)
+    return analysis
+
+
+def _normalise_recommendation(value: str) -> str:
+    key = value.strip().lower().replace("-", " ").replace("_", " ")
+    return {
         "strong hire": "Strong Hire",
         "hire": "Hire",
         "review": "Review",
         "no hire": "No Hire",
-    }.get(normalised, "Review")
-    return analysis
+    }.get(key, "Review")
+
+
+def evaluate_candidate(job_description: str, resume_text: str) -> CandidateEvaluation | None:
+    """Classification + profile extraction + fit scoring in a single Gemini call.
+    Returns None when the model is unreachable — the caller must treat that as
+    'unknown', not 'rejected', and degrade to the deterministic signals instead."""
+    prompt = f"""
+You are an expert recruiter's assistant reviewing an uploaded document against a job
+description.
+
+Step 1 — decide whether the document is actually a resume/CV (one person's work
+experience, education and skills, submitted to apply for a job). It is NOT a resume
+if it is, for example, an academic assignment, report, essay, article, invoice, or
+any other document that isn't about one person's candidacy for employment.
+
+- is_resume: true/false
+- rejection_reason: if is_resume is false, one short sentence explaining why. Empty
+  string otherwise.
+
+Step 2 — only if is_resume is true, extract the candidate's details and score their
+fit for the job below. If is_resume is false, still return valid values for every
+field (nulls for text fields, 0 for scores, empty lists) since the caller ignores
+them.
+
+Rules for extraction: copy values verbatim from the document, never invent or infer
+a missing value, use null for anything not present. total_experience_years is total
+professional experience as a number, e.g. 5.5. highest_education is the highest
+qualification, e.g. "B.Tech Computer Science".
+
+Rules for scoring: judge only on the evidence in the resume, do not assume unstated
+experience.
+- gemini_score: overall fit, 0-100
+- recommendation: exactly one of "Strong Hire", "Hire", "Review", "No Hire"
+- matching_skills: skills required by the job that the resume evidences
+- missing_skills: skills required by the job that the resume does not evidence
+- strengths / weaknesses: specific to this role, grounded in the resume
+- experience_score / education_score / skills_score: 0-100 each
+- summary: 2-3 sentences on overall fit (or, if is_resume is false, empty)
+
+Job Description:
+{job_description[:20000]}
+
+Document:
+{resume_text[:20000]}
+""".strip()
+
+    evaluation = _generate(prompt, CandidateEvaluation)
+    if not isinstance(evaluation, CandidateEvaluation):
+        return None
+
+    evaluation.recommendation = _normalise_recommendation(evaluation.recommendation)
+    return evaluation

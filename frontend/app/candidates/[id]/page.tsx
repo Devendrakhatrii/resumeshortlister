@@ -148,6 +148,19 @@ export default function CandidatePage() {
           </Alert>
         )}
 
+        {evaluation && !evaluation.llm_available && (
+          <Alert tone="warning">
+            <div className="font-medium">AI review unavailable for this run</div>
+            <p>
+              The score below reflects semantic match and required-skill coverage only —
+              Gemini couldn&apos;t be reached (quota or outage), so contact details,
+              strengths/weaknesses and the narrative summary were not extracted. This isn&apos;t
+              necessarily the resume&apos;s fault: re-analyse once the AI service is back to get
+              the full picture.
+            </p>
+          </Alert>
+        )}
+
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Resume preview */}
           <Panel className="flex flex-col overflow-hidden">

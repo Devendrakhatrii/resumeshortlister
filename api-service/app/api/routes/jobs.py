@@ -16,7 +16,7 @@ from app.schemas import (
 )
 from app.services import storage
 from app.services.ai_client import DocumentRejected, get_ai_client
-from app.services.selection import scored_candidates
+from app.services.selection import recommendation_for, scored_candidates
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -146,6 +146,18 @@ def update_job(job_id: int, payload: JobUpdate, user: CurrentUser, db: DbSession
         setattr(job, field, value)
     db.commit()
     db.refresh(job)
+    return _detail(db, job)
+
+
+@router.post("/{job_id}/retag", response_model=JobDetail)
+def retag_candidates(job_id: int, user: CurrentUser, db: DbSession) -> JobDetail:
+    """Re-bucket every completed candidate's recommendation against the job's
+    current threshold. No rescoring — overall_score is untouched, so this is
+    instant and free, unlike /reevaluate which re-runs the whole pipeline."""
+    job = owned_job(job_id, db, user)
+    for item in scored_candidates(db, job.id):
+        item.evaluation.recommendation = recommendation_for(item.score, job.shortlist_threshold)
+    db.commit()
     return _detail(db, job)
 
 

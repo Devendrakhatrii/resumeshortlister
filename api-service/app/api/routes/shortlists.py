@@ -33,7 +33,7 @@ def _to_preview(selection: Selection, threshold: float, top_n: int | None) -> Sh
         passed_threshold_count=len(selection.passed),
         selected_count=len(selection.selected),
         excluded_by_top_n=selection.excluded_by_top_n,
-        missing_email_count=sum(1 for item in selection.selected if not item.candidate.email),
+        excluded_by_missing_email=selection.excluded_by_missing_email,
         candidates=[
             ShortlistCandidate(
                 rank=index,
@@ -57,7 +57,7 @@ def preview_shortlist(
     """Read-only. Lets the recruiter move the threshold and see the effect before
     committing to anything."""
     owned_job(job_id, db, user)
-    selection = select_candidates(db, job_id, payload.threshold, payload.top_n)
+    selection = select_candidates(db, job_id, payload.threshold, payload.top_n, require_email=True)
     return _to_preview(selection, payload.threshold, payload.top_n)
 
 
@@ -66,13 +66,15 @@ def create_shortlist(
     job_id: int, payload: ShortlistCreateRequest, user: CurrentUser, db: DbSession
 ) -> ShortlistDetail:
     job = owned_job(job_id, db, user)
-    selection = select_candidates(db, job_id, payload.threshold, payload.top_n)
+    # A candidate with no extracted email can never be notified, so they never
+    # occupy a shortlist slot — the next best contactable candidate takes it instead.
+    selection = select_candidates(db, job_id, payload.threshold, payload.top_n, require_email=True)
 
     if not selection.selected:
         raise HTTPException(
             status_code=400,
             detail=(
-                f"No candidates scored at or above {payload.threshold:.0f}. "
+                f"No candidates with an email address scored at or above {payload.threshold:.0f}. "
                 f"{selection.evaluated_count} candidate(s) have been evaluated."
             ),
         )
@@ -155,60 +157,91 @@ def get_shortlist(shortlist_id: int, user: CurrentUser, db: DbSession) -> Shortl
     return _detail(owned_shortlist(shortlist_id, db, user), db)
 
 
-@router.post("/shortlists/{shortlist_id}/notify", response_model=NotifyResult, status_code=202)
-def notify(
-    shortlist_id: int, payload: NotifyRequest, user: CurrentUser, db: DbSession
-) -> NotifyResult:
-    shortlist = owned_shortlist(shortlist_id, db, user)
-    job = shortlist.job
-
-    context_base = {
+def _context_for(job, user) -> dict[str, str]:
+    return {
         "job_title": job.title,
         "company": user.company_name or "our team",
         "recruiter_name": user.full_name,
     }
 
+
+def _queue_for_entry(
+    db: DbSession, entry: ShortlistEntry, context_base: dict[str, str], payload: NotifyRequest
+) -> tuple[int | None, UploadRejection | None]:
+    """Shared by bulk and single-candidate notify, so both apply the same
+    already-sent guard and template rendering."""
+    candidate = entry.candidate
+    label = candidate.full_name or candidate.original_filename
+
+    if not candidate.email:
+        return None, UploadRejection(
+            filename=label, reason="No email address was found in this resume."
+        )
+
+    already_sent = any(delivery.status == DeliveryStatus.sent for delivery in entry.deliveries)
+    if already_sent:
+        return None, UploadRejection(filename=label, reason="Already notified.")
+
+    context = {**context_base, "candidate_name": candidate.full_name or "there"}
+    delivery = EmailDelivery(
+        shortlist_entry_id=entry.id,
+        to_email=candidate.email,
+        subject=email_service.render(payload.subject, context),
+        # Stored before sending, so there is a record of exactly what was sent.
+        body=email_service.render(payload.body_template, context),
+        status=DeliveryStatus.pending,
+    )
+    db.add(delivery)
+    db.flush()
+    return delivery.id, None
+
+
+@router.post("/shortlists/{shortlist_id}/notify", response_model=NotifyResult, status_code=202)
+def notify(
+    shortlist_id: int, payload: NotifyRequest, user: CurrentUser, db: DbSession
+) -> NotifyResult:
+    shortlist = owned_shortlist(shortlist_id, db, user)
+    context_base = _context_for(shortlist.job, user)
+
     queued: list[int] = []
     skipped: list[UploadRejection] = []
-
     for entry in shortlist.entries:
-        candidate = entry.candidate
-        label = candidate.full_name or candidate.original_filename
-
-        if not candidate.email:
-            skipped.append(
-                UploadRejection(
-                    filename=label, reason="No email address was found in this resume."
-                )
-            )
-            continue
-
-        already_sent = any(
-            delivery.status == DeliveryStatus.sent for delivery in entry.deliveries
-        )
-        if already_sent:
-            skipped.append(UploadRejection(filename=label, reason="Already notified."))
-            continue
-
-        context = {**context_base, "candidate_name": candidate.full_name or "there"}
-        delivery = EmailDelivery(
-            shortlist_entry_id=entry.id,
-            to_email=candidate.email,
-            subject=email_service.render(payload.subject, context),
-            # Stored before sending, so there is a record of exactly what was sent.
-            body=email_service.render(payload.body_template, context),
-            status=DeliveryStatus.pending,
-        )
-        db.add(delivery)
-        db.flush()
-        queued.append(delivery.id)
+        delivery_id, rejection = _queue_for_entry(db, entry, context_base, payload)
+        if delivery_id is not None:
+            queued.append(delivery_id)
+        if rejection is not None:
+            skipped.append(rejection)
 
     db.commit()
-
     for delivery_id in queued:
         get_queue(EMAIL_QUEUE).enqueue("app.worker.tasks.send_notification", delivery_id)
 
     return NotifyResult(queued=len(queued), skipped=skipped)
+
+
+@router.post(
+    "/shortlists/{shortlist_id}/entries/{entry_id}/notify",
+    response_model=NotifyResult,
+    status_code=202,
+)
+def notify_entry(
+    shortlist_id: int, entry_id: int, payload: NotifyRequest, user: CurrentUser, db: DbSession
+) -> NotifyResult:
+    """Send to exactly one shortlisted candidate, e.g. a follow-up or a retry
+    after fixing a bounced address, without re-notifying everyone else."""
+    shortlist = owned_shortlist(shortlist_id, db, user)
+    entry = next((item for item in shortlist.entries if item.id == entry_id), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Shortlist entry not found")
+
+    context_base = _context_for(shortlist.job, user)
+    delivery_id, rejection = _queue_for_entry(db, entry, context_base, payload)
+    db.commit()
+
+    if delivery_id is not None:
+        get_queue(EMAIL_QUEUE).enqueue("app.worker.tasks.send_notification", delivery_id)
+        return NotifyResult(queued=1, skipped=[])
+    return NotifyResult(queued=0, skipped=[rejection] if rejection else [])
 
 
 @router.get("/shortlists/{shortlist_id}/deliveries", response_model=list[DeliveryOut])

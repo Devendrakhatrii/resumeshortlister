@@ -99,6 +99,25 @@ def upload_resumes(
     )
 
 
+@router.post("/jobs/{job_id}/candidates/reevaluate", status_code=202)
+def reevaluate_all(job_id: int, user: CurrentUser, db: DbSession) -> dict[str, int]:
+    """Re-run the full pipeline for every candidate on this job that isn't already
+    processing. Unlike /retag this re-scores from scratch, LLM call included."""
+    job = owned_job(job_id, db, user)
+    candidates = db.scalars(
+        select(Candidate).where(
+            Candidate.job_id == job.id, Candidate.status != CandidateStatus.processing
+        )
+    ).all()
+    for candidate in candidates:
+        candidate.status = CandidateStatus.pending
+        candidate.failure_reason = None
+    db.commit()
+    for candidate in candidates:
+        _enqueue(candidate.id)
+    return {"queued": len(candidates)}
+
+
 @router.get("/jobs/{job_id}/candidates", response_model=list[CandidateListItem])
 def list_candidates(
     job_id: int,
@@ -132,6 +151,7 @@ def list_candidates(
                 recommendation=evaluation.recommendation if evaluation else None,
                 evaluated_at=evaluation.created_at if evaluation else None,
                 above_threshold=score is not None and score >= job.shortlist_threshold,
+                llm_available=evaluation.llm_available if evaluation else None,
             )
         )
 

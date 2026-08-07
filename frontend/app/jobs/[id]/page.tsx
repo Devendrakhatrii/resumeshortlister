@@ -45,6 +45,8 @@ export default function JobDetailPage() {
   const [threshold, setThreshold] = useState(70);
   const thresholdTouched = useRef(false);
   const [savingThreshold, setSavingThreshold] = useState(false);
+  const [retagging, setRetagging] = useState(false);
+  const [reanalysingAll, setReanalysingAll] = useState(false);
 
   const refresh = useCallback(async () => {
     const [detail, list] = await Promise.all([
@@ -103,6 +105,18 @@ export default function JobDetailPage() {
     }
   };
 
+  const retag = async () => {
+    setRetagging(true);
+    try {
+      await api.retagJob(jobId);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not retag candidates");
+    } finally {
+      setRetagging(false);
+    }
+  };
+
   const removeCandidate = async (id: number) => {
     if (!confirm("Remove this candidate and their stored resume?")) return;
     await api.deleteCandidate(id);
@@ -112,6 +126,25 @@ export default function JobDetailPage() {
   const reanalyse = async (id: number) => {
     await api.reevaluate(id);
     await refresh();
+  };
+
+  const reanalyseAll = async () => {
+    if (
+      !confirm(
+        `Re-analyse all ${candidates.length} candidate${candidates.length === 1 ? "" : "s"}? This re-runs full scoring, including the AI call, for each one.`,
+      )
+    ) {
+      return;
+    }
+    setReanalysingAll(true);
+    try {
+      await api.reevaluateAll(jobId);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not re-analyse candidates");
+    } finally {
+      setReanalysingAll(false);
+    }
   };
 
   // Filtered client-side against already-loaded scores, so dragging the slider
@@ -282,17 +315,39 @@ export default function JobDetailPage() {
               </button>
             </div>
           )}
+
+          {!dirty && job.counts.completed > 0 && (
+            <div className="flex items-center gap-3 border-t border-white/5 pt-3">
+              <Button variant="secondary" onClick={retag} loading={retagging}>
+                <RefreshCw className="h-4 w-4" />
+                Retag {job.counts.completed} analysed candidate
+                {job.counts.completed === 1 ? "" : "s"}
+              </Button>
+              <span className="text-xs text-slate-500">
+                Recomputes recommendations at {job.shortlist_threshold.toFixed(0)}% without
+                re-running analysis.
+              </span>
+            </div>
+          )}
         </Panel>
 
         <Panel>
           <div className="flex items-center justify-between border-b border-white/5 px-6 py-4">
             <h2 className="font-display text-lg font-semibold text-white">Candidates</h2>
-            {working > 0 && (
-              <span className="flex items-center gap-2 text-xs text-accent-100">
-                <RefreshCw className="h-3 w-3 animate-spin" />
-                Analysing {working}…
-              </span>
-            )}
+            <div className="flex items-center gap-3">
+              {working > 0 && (
+                <span className="flex items-center gap-2 text-xs text-accent-100">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  Analysing {working}…
+                </span>
+              )}
+              {candidates.length > 0 && (
+                <Button variant="secondary" onClick={reanalyseAll} loading={reanalysingAll}>
+                  <RefreshCw className="h-4 w-4" />
+                  Re-analyse all
+                </Button>
+              )}
+            </div>
           </div>
 
           {candidates.length === 0 ? (
@@ -339,9 +394,12 @@ export default function JobDetailPage() {
                             {candidate.email ? (
                               <span className="truncate">{candidate.email}</span>
                             ) : (
-                              candidate.status === "completed" && (
+                              candidate.status === "completed" &&
+                              (candidate.llm_available === false ? (
+                                <span className="text-sand-500">AI review unavailable</span>
+                              ) : (
                                 <span className="text-sand-500">No email found</span>
-                              )
+                              ))
                             )}
                           </div>
                         </td>
