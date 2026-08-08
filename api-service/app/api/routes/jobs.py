@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, owned_job
 from app.core.config import get_settings
+from app.core.security import create_token, decode_token
 from app.models import Candidate, CandidateStatus, Evaluation, Job, JobStatus, Shortlist
 from app.schemas import (
     JobDetail,
@@ -89,16 +90,23 @@ def create_job(
 ) -> JobDetail:
     settings = get_settings()
 
+    if description_text and description_text.strip() and jd_pdf is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide a job description as text or as a PDF, not both.",
+        )
+
     parts: list[str] = []
     if description_text and description_text.strip():
         parts.append(description_text.strip())
 
     jd_filename = None
+    jd_content: bytes | None = None
     if jd_pdf is not None:
-        content = jd_pdf.file.read()
+        jd_content = jd_pdf.file.read()
         try:
-            storage.validate_pdf(jd_pdf.filename or "job-description.pdf", content)
-            extracted = get_ai_client().extract_text(content)
+            storage.validate_pdf(jd_pdf.filename or "job-description.pdf", jd_content)
+            extracted = get_ai_client().extract_text(jd_content)
         except storage.InvalidUpload as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except DocumentRejected as exc:
@@ -131,6 +139,12 @@ def create_job(
     db.add(job)
     db.commit()
     db.refresh(job)
+
+    if jd_filename is not None and jd_content is not None:
+        job.jd_stored_path = storage.save(jd_content, job.id, storage.content_hash(jd_content))
+        db.commit()
+        db.refresh(job)
+
     return _detail(db, job)
 
 
@@ -147,6 +161,100 @@ def update_job(job_id: int, payload: JobUpdate, user: CurrentUser, db: DbSession
     db.commit()
     db.refresh(job)
     return _detail(db, job)
+
+
+@router.put("/{job_id}/jd", response_model=JobDetail)
+def update_job_description(
+    job_id: int,
+    user: CurrentUser,
+    db: DbSession,
+    description_text: str | None = Form(default=None),
+    jd_pdf: UploadFile | None = File(default=None),
+) -> JobDetail:
+    """Replaces the job description, but only in whatever form it was originally
+    captured: a PDF-based job can only be updated by uploading a new PDF, and a
+    text-based job can only be updated by editing the text. Switching between the
+    two isn't supported here — that's a new job."""
+    job = owned_job(job_id, db, user)
+
+    if job.jd_filename is not None:
+        if jd_pdf is None:
+            raise HTTPException(
+                status_code=400,
+                detail="This job's description is a PDF — upload a new PDF to replace it.",
+            )
+        if description_text is not None and description_text.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="This job's description is a PDF; it can't be edited as text here.",
+            )
+
+        content = jd_pdf.file.read()
+        try:
+            storage.validate_pdf(jd_pdf.filename or "job-description.pdf", content)
+            extracted = get_ai_client().extract_text(content)
+        except storage.InvalidUpload as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except DocumentRejected as exc:
+            raise HTTPException(status_code=422, detail=exc.reason) from exc
+        text = str(extracted.get("text", "")).strip()
+        if not text:
+            raise HTTPException(status_code=422, detail="Could not extract text from this PDF.")
+
+        old_path = job.jd_stored_path
+        job.jd_stored_path = storage.save(content, job.id, storage.content_hash(content))
+        job.jd_filename = jd_pdf.filename
+        job.description_text = text
+        if old_path and old_path != job.jd_stored_path:
+            storage.delete(old_path)
+    else:
+        if jd_pdf is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="This job's description is text; it can't be replaced with a PDF here.",
+            )
+        if description_text is None or not description_text.strip():
+            raise HTTPException(status_code=400, detail="The description can't be empty.")
+        job.description_text = description_text.strip()
+
+    db.commit()
+    db.refresh(job)
+    return _detail(db, job)
+
+
+@router.get("/{job_id}/jd-token")
+def jd_file_token(job_id: int, user: CurrentUser, db: DbSession) -> dict[str, str | int]:
+    """A browser cannot attach an Authorization header to an <iframe> src, so the
+    preview needs a short-lived token scoped to this one job."""
+    owned_job(job_id, db, user)
+    return {"token": create_token(user.id, purpose="file", job_id=job_id), "job_id": job_id}
+
+
+@router.get("/{job_id}/jd-file")
+def jd_file(job_id: int, db: DbSession, token: str = Query(...)) -> Response:
+    payload = decode_token(token, expected_purpose="file")
+    if payload is None or payload.get("job_id") != job_id:
+        raise HTTPException(status_code=403, detail="Invalid or expired preview token")
+
+    job = db.get(Job, job_id)
+    if job is None or job.user_id != int(payload["sub"]):
+        raise HTTPException(status_code=404, detail="Job not found")
+    if not job.jd_stored_path:
+        raise HTTPException(status_code=404, detail="This job has no stored PDF")
+
+    try:
+        content = storage.read(job.jd_stored_path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Stored file is missing") from None
+
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{job.jd_filename or "job-description.pdf"}"',
+            "Cache-Control": "private, max-age=300",
+        },
+    )
 
 
 @router.post("/{job_id}/retag", response_model=JobDetail)
@@ -166,5 +274,7 @@ def delete_job(job_id: int, user: CurrentUser, db: DbSession) -> None:
     job = owned_job(job_id, db, user)
     for candidate in job.candidates:
         storage.delete(candidate.stored_path)
+    if job.jd_stored_path:
+        storage.delete(job.jd_stored_path)
     db.delete(job)
     db.commit()

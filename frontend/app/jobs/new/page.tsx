@@ -210,7 +210,11 @@ export default function NewJobPage() {
                   <button
                     key={option}
                     type="button"
-                    onClick={() => setMode(option)}
+                    onClick={() => {
+                      setMode(option);
+                      if (option === "text") setJdFiles([]);
+                      else setForm((previous) => ({ ...previous, description_text: "" }));
+                    }}
                     className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
                       mode === option ? "bg-white/10 text-white" : "text-slate-400 hover:text-white"
                     }`}

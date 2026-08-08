@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   FileText,
   History,
+  Pencil,
   RefreshCw,
   Trash2,
   Users,
@@ -23,6 +24,7 @@ import {
   Spinner,
   Stat,
   StatusPill,
+  Textarea,
   Tooltip,
 } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -48,6 +50,14 @@ export default function JobDetailPage() {
   const [savingThreshold, setSavingThreshold] = useState(false);
   const [retagging, setRetagging] = useState(false);
   const [reanalysingAll, setReanalysingAll] = useState(false);
+
+  const [jdEditing, setJdEditing] = useState(false);
+  const [jdText, setJdText] = useState("");
+  const [jdFiles, setJdFiles] = useState<File[]>([]);
+  const [jdSaving, setJdSaving] = useState(false);
+  const [jdError, setJdError] = useState<string | null>(null);
+  const [jdViewing, setJdViewing] = useState(false);
+  const [jdPreviewUrl, setJdPreviewUrl] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const [detail, list] = await Promise.all([
@@ -116,6 +126,61 @@ export default function JobDetailPage() {
     } finally {
       setRetagging(false);
     }
+  };
+
+  const startEditJd = () => {
+    if (!job) return;
+    setJdText(job.description_text);
+    setJdFiles([]);
+    setJdError(null);
+    setJdEditing(true);
+  };
+
+  const saveJd = async () => {
+    if (!job) return;
+    const isPdf = Boolean(job.jd_filename);
+    if (!isPdf && !jdText.trim()) {
+      setJdError("The description can't be empty.");
+      return;
+    }
+    if (isPdf && jdFiles.length === 0) {
+      setJdError("Upload a replacement PDF.");
+      return;
+    }
+    const form = new FormData();
+    if (isPdf) form.append("jd_pdf", jdFiles[0]);
+    else form.append("description_text", jdText);
+
+    setJdSaving(true);
+    setJdError(null);
+    try {
+      await api.updateJobDescription(jobId, form);
+      setJdEditing(false);
+      setJdViewing(false);
+      setJdPreviewUrl(null);
+      await refresh();
+    } catch (err) {
+      setJdError(err instanceof Error ? err.message : "Could not update the job description");
+    } finally {
+      setJdSaving(false);
+    }
+  };
+
+  const toggleViewJd = async () => {
+    if (jdViewing) {
+      setJdViewing(false);
+      return;
+    }
+    if (!jdPreviewUrl) {
+      try {
+        const { token } = await api.jdFileToken(jobId);
+        setJdPreviewUrl(api.jdFileUrl(jobId, token));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load the PDF preview");
+        return;
+      }
+    }
+    setJdViewing(true);
   };
 
   const removeCandidate = async (id: number) => {
@@ -232,6 +297,81 @@ export default function JobDetailPage() {
             sublabel={job.counts.failed > 0 ? "See reasons in the table" : "None"}
           />
         </div>
+
+        <Panel className="space-y-4 p-7">
+          <div className="flex items-baseline justify-between gap-4">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-white">
+                Job description
+              </h2>
+              {!jdEditing && (
+                <p className="mt-1 text-base text-slate-400">
+                  {job.jd_filename
+                    ? `Uploaded as a PDF: ${job.jd_filename}`
+                    : "Entered as text."}
+                </p>
+              )}
+            </div>
+            {!jdEditing && (
+              <div className="flex gap-3">
+                {job.jd_filename && (
+                  <Button variant="secondary" onClick={toggleViewJd}>
+                    {jdViewing ? "Hide PDF" : "View PDF"}
+                  </Button>
+                )}
+                <Button variant="secondary" onClick={startEditJd}>
+                  <Pencil className="h-5 w-5" />
+                  Edit
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {jdError && <Alert>{jdError}</Alert>}
+
+          {jdEditing ? (
+            <div className="space-y-4">
+              {job.jd_filename ? (
+                <Dropzone
+                  label="Upload a replacement PDF"
+                  hint="This job's description was uploaded as a PDF, so it can only be replaced with a new PDF."
+                  files={jdFiles}
+                  onChange={setJdFiles}
+                />
+              ) : (
+                <Textarea
+                  value={jdText}
+                  onChange={(event) => setJdText(event.target.value)}
+                  placeholder="Paste the full job description, including required skills…"
+                  className="min-h-[240px]"
+                />
+              )}
+
+              <div className="flex gap-3">
+                <Button onClick={saveJd} loading={jdSaving}>
+                  Save description
+                </Button>
+                <Button variant="secondary" onClick={() => setJdEditing(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            !job.jd_filename && (
+              <p className="whitespace-pre-wrap text-base text-slate-300 line-clamp-6">
+                {job.description_text}
+              </p>
+            )
+          )}
+
+          {jdViewing && jdPreviewUrl && !jdEditing && (
+            <iframe
+              src={jdPreviewUrl}
+              title="Job description preview"
+              className="h-[600px] w-full rounded-xl bg-white"
+            />
+          )}
+        </Panel>
 
         <Panel className="space-y-4 p-7">
           <div>
@@ -445,12 +585,11 @@ export default function JobDetailPage() {
                         <td className="px-4 py-4">
                           <StatusPill status={candidate.status} />
                           {candidate.failure_reason && (
-                            <div
-                              className="mt-1 line-clamp-2 max-w-[240px] text-sm text-rose-300"
-                              title={candidate.failure_reason}
-                            >
-                              {candidate.failure_reason}
-                            </div>
+                            <Tooltip label={candidate.failure_reason}>
+                              <div className="mt-1 line-clamp-2 max-w-full text-sm text-rose-300 sm:max-w-[200px] lg:max-w-[280px]">
+                                {candidate.failure_reason}
+                              </div>
+                            </Tooltip>
                           )}
                         </td>
 

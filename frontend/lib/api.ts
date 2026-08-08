@@ -102,6 +102,12 @@ export const api = {
     request<JobDetail>(`/jobs/${id}`, { method: "PATCH", ...json(payload) }),
   deleteJob: (id: number) => request<void>(`/jobs/${id}`, { method: "DELETE" }),
   retagJob: (id: number) => request<JobDetail>(`/jobs/${id}/retag`, { method: "POST" }),
+  updateJobDescription: (id: number, form: FormData) =>
+    request<JobDetail>(`/jobs/${id}/jd`, { method: "PUT", body: form }),
+  jdFileToken: (id: number) =>
+    request<{ token: string; job_id: number }>(`/jobs/${id}/jd-token`),
+  jdFileUrl: (id: number, token: string) =>
+    `${BASE_URL}/jobs/${id}/jd-file?token=${encodeURIComponent(token)}`,
 
   // candidates
   uploadResumes: (jobId: number, files: File[]) => {

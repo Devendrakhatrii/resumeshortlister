@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle, ChevronDown, Loader2 } from "lucide-react";
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -17,7 +17,7 @@ export function Tooltip({ label, children }: { label: string; children: ReactNod
       {children}
       <span
         role="tooltip"
-        className="pointer-events-none absolute -top-9 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-md bg-ink-950 px-2 py-1 text-xs text-white opacity-0 shadow-lg ring-1 ring-white/10 transition-opacity duration-75 group-hover:opacity-100"
+        className="pointer-events-none absolute -top-2 left-1/2 z-30 w-max max-w-[min(20rem,90vw)] -translate-x-1/2 -translate-y-full rounded-md bg-ink-950 px-2.5 py-1.5 text-xs text-white opacity-0 shadow-lg ring-1 ring-white/10 transition-opacity duration-75 group-hover:opacity-100"
       >
         {label}
       </span>
@@ -100,9 +100,15 @@ export function Select({
   ...props
 }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select {...props} className={`${inputClass} ${className ?? ""}`}>
-      {children}
-    </select>
+    <div className="relative">
+      <select
+        {...props}
+        className={`${inputClass} appearance-none pr-10 [&>option]:bg-ink-950 [&>option]:text-white ${className ?? ""}`}
+      >
+        {children}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+    </div>
   );
 }
 
